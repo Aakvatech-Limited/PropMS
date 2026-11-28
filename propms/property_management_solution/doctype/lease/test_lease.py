@@ -152,3 +152,31 @@ class TestAutomaticLeaseExpiryFlag(unittest.TestCase):
 		]
 		update_lease_statuses()
 		set_value.assert_not_called()
+
+
+class TestLeaseInvoiceOverlap(unittest.TestCase):
+	@patch("propms.lease_invoice.frappe.get_all")
+	@patch("propms.lease_invoice.frappe.db.get_value")
+	def test_overlap_uses_only_standard_lease_fields(self, get_value, get_all):
+		import frappe
+
+		from propms.lease_invoice import _assert_no_period_overlap
+
+		def property_only(doctype, name, fieldname):
+			self.assertEqual(doctype, "Lease")
+			self.assertEqual(fieldname, "property")
+			return "PROPERTY-001"
+
+		get_value.side_effect = property_only
+		for existing_items, blocked in [(["Rent"], True), (["Utilities"], False)]:
+			with self.subTest(existing_items=existing_items):
+				get_all.side_effect = [
+					[_dict(name="INV-001", lease="OLD")],
+					existing_items,
+				]
+				args = ("Sales Invoice", "NEW", "Customer A", "2026-11-01", "2026-11-30", [{"item_code": "Rent"}])
+				if blocked:
+					with self.assertRaises(frappe.ValidationError):
+						_assert_no_period_overlap(*args)
+				else:
+					_assert_no_period_overlap(*args)

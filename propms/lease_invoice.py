@@ -48,7 +48,7 @@ def _existing_invoice(doctype, lease, customer, currency, start_date, end_date, 
 
 
 def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_date, items):
-	"""Reject another bill for the same property, component, item and overlapping period.
+	"""Reject another bill for the same property, item and overlapping period.
 
 	This also catches invoices issued under a closed predecessor lease. Exact
 	idempotent retries are handled first by _existing_invoice().
@@ -56,7 +56,6 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 	if doctype != "Sales Invoice":
 		return
 	property_name = frappe.db.get_value("Lease", lease_name, "property")
-	component = frappe.db.get_value("Lease", lease_name, "custom_department")
 	item_codes = {row.get("item_code") for row in items}
 	candidates = frappe.get_all(
 		"Sales Invoice",
@@ -72,9 +71,6 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 		if not row.lease:
 			continue
 		if frappe.db.get_value("Lease", row.lease, "property") != property_name:
-			continue
-		other_component = frappe.db.get_value("Lease", row.lease, "custom_department")
-		if component and other_component and component != other_component:
 			continue
 		existing_items = frappe.get_all(
 			"Sales Invoice Item", filters={"parent": row.name}, pluck="item_code"
