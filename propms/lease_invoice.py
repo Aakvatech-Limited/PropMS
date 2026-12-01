@@ -323,6 +323,13 @@ def _create_schedule_group(lease_name, schedule_names):
 	lease_doc = frappe.get_doc("Lease", lease_name)
 	if lease_doc.docstatus == 2 or lease_doc.lease_status in ("Closed", "Terminated"):
 		frappe.throw(_("Lease {0} is closed, terminated or cancelled; invoicing is blocked").format(lease_name))
+	missing_items = [row.name for row in pending if not row.lease_item]
+	if missing_items:
+		frappe.throw(
+			_("Lease {0} has invoice schedules with missing Lease Item: {1}").format(
+				lease_name, ", ".join(missing_items)
+			)
+		)
 	_assert_schedule_rates_current(lease_doc, pending)
 	lease_end_date = lease_doc.end_date
 	company = lease_doc.company
