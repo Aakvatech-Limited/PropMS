@@ -84,17 +84,44 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 			)
 
 
+def _schedule_service_period(lease_doc, schedule):
+	"""Validate the service dates, independently of the invoice posting date."""
+	if not lease_doc.start_date or not lease_doc.end_date:
+		frappe.throw(_("Lease {0} requires a start and end date").format(lease_doc.name))
+	start_date = schedule.schedule_start_date or schedule.date_to_invoice
+	if not start_date or flt(schedule.qty) <= 0:
+		frappe.throw(_("Schedule {0} requires a service start date and positive quantity").format(schedule.name))
+	start = getdate(start_date)
+	lease_start, lease_end = getdate(lease_doc.start_date), getdate(lease_doc.end_date)
+	end = lease_end if schedule.qty != int(schedule.qty) else getdate(
+		add_days(add_months(start, schedule.qty), -1)
+	)
+	if not lease_start <= start <= end <= lease_end:
+		frappe.throw(
+			_("Schedule {0} service period {1} to {2} is outside Lease {3} period {4} to {5}").format(
+				schedule.name, start, end, lease_doc.name, lease_start, lease_end
+			)
+		)
+	return start, end
+
+
 def _assert_schedule_rates_current(lease_doc, schedules):
 	"""Fail visibly rather than invoice stale schedule rates after a lease amendment."""
 	use_effective = frappe.db.get_single_value(
 		"Property Management Settings", "use_valid_from_date"
 	)
 	for schedule in schedules:
-		start = getdate(schedule.schedule_start_date or schedule.date_to_invoice)
+		start, end = _schedule_service_period(lease_doc, schedule)
 		matches = [row for row in lease_doc.lease_item if row.lease_item == schedule.lease_item]
 		if not matches:
 			frappe.throw(_("Schedule {0} refers to a removed Lease Item").format(schedule.name))
 		if use_effective:
+			if any(row.valid_from and start < getdate(row.valid_from) <= end for row in matches):
+				frappe.throw(
+					_("Schedule {0} crosses a Lease Item effective date; reconcile the schedule before invoicing").format(
+						schedule.name
+					)
+				)
 			matches = [row for row in matches if not row.valid_from or getdate(row.valid_from) <= start]
 			if not matches:
 				frappe.throw(_("No effective Lease Item for schedule {0}").format(schedule.name))
@@ -323,16 +350,18 @@ def _create_schedule_group(lease_name, schedule_names):
 	lease_doc = frappe.get_doc("Lease", lease_name)
 	if lease_doc.docstatus == 2 or lease_doc.lease_status in ("Closed", "Terminated"):
 		frappe.throw(_("Lease {0} is closed, terminated or cancelled; invoicing is blocked").format(lease_name))
+	missing_items = [row.name for row in pending if not row.lease_item]
+	if missing_items:
+		frappe.throw(
+			_("Lease {0} has invoice schedules with missing Lease Item: {1}").format(
+				lease_name, ", ".join(missing_items)
+			)
+		)
 	_assert_schedule_rates_current(lease_doc, pending)
-	lease_end_date = lease_doc.end_date
 	company = lease_doc.company
 	items = []
 	for row in pending:
-		start_date = row.schedule_start_date or row.date_to_invoice
-		end_date = (
-			lease_end_date if row.qty != int(row.qty)
-			else add_days(add_months(start_date, row.qty), -1)
-		)
+		start_date, end_date = _schedule_service_period(lease_doc, row)
 		item = {
 			"item_code": row.lease_item,
 			"qty": row.qty,
