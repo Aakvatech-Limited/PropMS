@@ -142,3 +142,80 @@ class TestLeaseInvoice(IntegrationTestCase):
 			pluck="invoice_number",
 		)
 		self.assertTrue(stamped, "no Sales Invoice was linked back to the schedule")
+
+
+class TestMissingLeaseItem(TestCase):
+	def test_missing_item_rejects_entire_schedule_group(self):
+		from propms.lease_invoice import _create_schedule_group
+
+		rows = [
+			frappe._dict(name="valid-row", lease_item="Rent"),
+			frappe._dict(name="blank-row", lease_item=None),
+		]
+		for row in rows:
+			row.invoice_number = None
+			row.sales_order_number = None
+		lease = frappe._dict(docstatus=1, lease_status="Active")
+		with (
+			patch("propms.lease_invoice._lock_lease"),
+			patch("propms.lease_invoice.frappe.get_doc", side_effect=[*rows, lease]),
+			patch("propms.lease_invoice._assert_schedule_rates_current") as validate_rates,
+			patch("propms.lease_invoice.makeInvoice") as make_invoice,
+		):
+			with self.assertRaisesRegex(frappe.ValidationError, "Lease-1.*missing Lease Item: blank-row"):
+				_create_schedule_group("Lease-1", ["valid-row", "blank-row"])
+			validate_rates.assert_not_called()
+			make_invoice.assert_not_called()
+
+
+
+class TestLeaseServicePeriod(TestCase):
+	def setUp(self):
+		self.lease = frappe._dict(name="Lease-1", start_date="2026-01-01", end_date="2026-12-31")
+		self.schedule = frappe._dict(
+			name="LIS-1", schedule_start_date="2026-01-01", date_to_invoice="2025-12-15", qty=1,
+			lease_item="Rent", rate=100,
+		)
+
+	def test_advance_invoice_uses_service_dates(self):
+		from propms.lease_invoice import _schedule_service_period
+		from frappe.utils import getdate
+
+		self.assertEqual(
+			_schedule_service_period(self.lease, self.schedule),
+			(getdate("2026-01-01"), getdate("2026-01-31")),
+		)
+
+	def test_service_dates_outside_lease_are_rejected(self):
+		from propms.lease_invoice import _schedule_service_period
+
+		for start, qty in (("2025-12-01", 1), ("2026-12-01", 2), ("2027-01-01", 1)):
+			with self.subTest(start=start, qty=qty):
+				self.schedule.schedule_start_date = start
+				self.schedule.qty = qty
+				with self.assertRaisesRegex(frappe.ValidationError, "outside Lease"):
+					_schedule_service_period(self.lease, self.schedule)
+
+	def test_effective_date_inside_service_period_is_rejected(self):
+		from propms.lease_invoice import _assert_schedule_rates_current
+
+		self.lease.lease_item = [
+			frappe._dict(lease_item="Rent", valid_from="2026-01-01", amount=100),
+			frappe._dict(lease_item="Rent", valid_from="2026-01-15", amount=200),
+		]
+		with patch("propms.lease_invoice.frappe.db.get_single_value", return_value=1):
+			with self.assertRaisesRegex(frappe.ValidationError, "crosses a Lease Item effective date"):
+				_assert_schedule_rates_current(self.lease, [self.schedule])
+
+	def test_effective_date_at_period_start_is_allowed(self):
+		from propms.lease_invoice import _assert_schedule_rates_current
+
+		self.lease.lease_item = [
+			frappe._dict(lease_item="Rent", valid_from="2026-01-01", amount=100),
+			frappe._dict(lease_item="Rent", valid_from="2026-02-01", amount=200),
+		]
+		with patch("propms.lease_invoice.frappe.db.get_single_value", return_value=1):
+			_assert_schedule_rates_current(self.lease, [self.schedule])
+			self.schedule.schedule_start_date = "2026-02-01"
+			self.schedule.rate = 200
+			_assert_schedule_rates_current(self.lease, [self.schedule])
