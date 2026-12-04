@@ -254,11 +254,13 @@ def makeInvoice(
 		doc.calculate_taxes_and_totals()
 		_apply_lease_withholding_rates(doc, items_data)
 		doc.insert()
-		# Restore explicit values if insert-time default fetching replaced them.
-		previous_rates = [row.get("withholding_tax_rate") for row in doc.items]
-		_apply_lease_withholding_rates(doc, items_data)
-		if previous_rates != [row.get("withholding_tax_rate") for row in doc.items]:
-			doc.save()
+		# Persist the explicit rate on the new draft if insert-time fetching replaced it.
+		# Do not run another save (which could fetch the Item default again).
+		for source, target in zip(items_data, doc.items):
+			if target.meta.has_field("withholding_tax_rate") and source.get("withholding_tax_rate") is not None:
+				rate = flt(source["withholding_tax_rate"])
+				if flt(target.get("withholding_tax_rate")) != rate:
+					target.db_set("withholding_tax_rate", rate, update_modified=False)
 
 		if doctype == "Sales Order" and frappe.db.get_single_value(
 			"Property Management Settings", "auto_submit_sales_order"
@@ -270,6 +272,12 @@ def makeInvoice(
 			"Property Management Settings", "auto_submit_sales_invoice"
 		):
 			doc.submit()
+
+		# Never commit a generated transaction with an unexpected withholding rate.
+		for source, target in zip(items_data, doc.items):
+			if target.meta.has_field("withholding_tax_rate") and source.get("withholding_tax_rate") is not None:
+				if flt(target.get("withholding_tax_rate")) != flt(source["withholding_tax_rate"]):
+					frappe.throw(_("Withholding tax rate changed during creation of {0}").format(doc.doctype))
 
 		return doc
 	except Exception:
