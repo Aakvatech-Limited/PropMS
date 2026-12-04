@@ -113,6 +113,24 @@ class TestLeaseInvoice(IntegrationTestCase):
 		self.assertEqual(invoice.doctype, "Sales Invoice")
 		self.assertEqual(invoice.docstatus, 0)
 
+
+	def test_generated_sales_invoice_persists_explicit_withholding(self):
+		if not frappe.get_meta("Sales Invoice Item").has_field("withholding_tax_rate"):
+			self.skipTest("Optional withholding field is not installed")
+		for rate in (0, 10):
+			with self.subTest(rate=rate):
+				lease = create_lease(f"_Test WHT Invoice {rate}")
+				item_code = create_item()
+				items = json.dumps([{
+					"item_code": item_code, "qty": 1, "rate": 1000,
+					"withholding_tax_rate": rate,
+				}])
+				invoice = makeInvoice(
+					nowdate(), lease.customer, items, lease.security_deposit_currency,
+					lease.name, item_code, 1.0, get_first_day(nowdate()),
+				)
+				self.assertEqual(invoice.reload().items[0].withholding_tax_rate, rate)
+
 	def test_make_invoice_without_customer_is_reported(self):
 		lease = create_lease("_Test No Customer Property")
 		items = json.dumps([{"item_code": create_item(), "qty": 1, "rate": 1000}])
@@ -219,3 +237,48 @@ class TestLeaseServicePeriod(TestCase):
 			self.schedule.schedule_start_date = "2026-02-01"
 			self.schedule.rate = 200
 			_assert_schedule_rates_current(self.lease, [self.schedule])
+
+
+class TestLeaseWithholdingRates(TestCase):
+	def test_explicit_zero_and_nonzero_override_item_defaults(self):
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+
+		from propms.lease_invoice import _apply_lease_withholding_rates
+
+		for rate in (0, 5, 10):
+			with self.subTest(rate=rate):
+				meta = Mock()
+				meta.has_field.return_value = True
+				row = SimpleNamespace(meta=meta, withholding_tax_rate=15)
+				_apply_lease_withholding_rates(
+					SimpleNamespace(items=[row]), [{"withholding_tax_rate": rate}]
+				)
+				self.assertEqual(row.withholding_tax_rate, rate)
+
+	def test_optional_field_absent_is_ignored(self):
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+
+		from propms.lease_invoice import _apply_lease_withholding_rates
+
+		meta = Mock()
+		meta.has_field.return_value = False
+		row = SimpleNamespace(meta=meta)
+		_apply_lease_withholding_rates(
+			SimpleNamespace(items=[row]), [{"withholding_tax_rate": 10}]
+		)
+		self.assertFalse(hasattr(row, "withholding_tax_rate"))
+
+	def test_unspecified_rate_preserves_default(self):
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+
+		from propms.lease_invoice import _apply_lease_withholding_rates
+
+		meta = Mock()
+		meta.has_field.return_value = True
+		row = SimpleNamespace(meta=meta, withholding_tax_rate=10)
+		for source in ({}, {"withholding_tax_rate": None}):
+			_apply_lease_withholding_rates(SimpleNamespace(items=[row]), [source])
+			self.assertEqual(row.withholding_tax_rate, 10)
