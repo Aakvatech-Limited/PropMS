@@ -160,6 +160,13 @@ def app_error_log(title, error):
 	return d
 
 
+def _apply_lease_withholding_rates(doc, items):
+	"""Preserve explicit per-line WHT, including zero, where the field is installed."""
+	for source, target in zip(items, doc.items):
+		if target.meta.has_field("withholding_tax_rate") and source.get("withholding_tax_rate") is not None:
+			target.withholding_tax_rate = flt(source["withholding_tax_rate"])
+
+
 @frappe.whitelist()
 def makeInvoice(
 	date,
@@ -236,6 +243,7 @@ def makeInvoice(
 			if not doc.due_date or getdate(doc.due_date) < getdate(sales_order_date):
 				doc.due_date = sales_order_date
 		doc.set_missing_values()
+		_apply_lease_withholding_rates(doc, items_data)
 		# Ensure an explicitly selected Lease Item template is not lost when
 		# ERPNext fills missing values before tax calculation and submission.
 		for source, invoice_item in zip(items_data, doc.items):
@@ -244,7 +252,13 @@ def makeInvoice(
 		if doc.taxes_and_charges:
 			getTax(doc)
 		doc.calculate_taxes_and_totals()
+		_apply_lease_withholding_rates(doc, items_data)
 		doc.insert()
+		# Restore explicit values if insert-time default fetching replaced them.
+		previous_rates = [row.get("withholding_tax_rate") for row in doc.items]
+		_apply_lease_withholding_rates(doc, items_data)
+		if previous_rates != [row.get("withholding_tax_rate") for row in doc.items]:
+			doc.save()
 
 		if doctype == "Sales Order" and frappe.db.get_single_value(
 			"Property Management Settings", "auto_submit_sales_order"
