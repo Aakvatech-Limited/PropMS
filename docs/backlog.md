@@ -12,7 +12,7 @@ Status values: `Proposed` (not yet agreed), `Agreed` (scope accepted, not starte
 
 ## 1. Lease invoicing: reconcile the schedule from lease items before invoicing
 
-- **Status:** Proposed (open questions below)
+- **Status:** Proposed (decisions below, one part deferred)
 - **Target branch:** `version-16-hotfix`, then `version-15-hotfix` (by backport label, or a separate PR if the v15 code differs)
 - **Applies to:** leases billed through Lease Invoice Schedule. Parts 1 and 2 matter most when `use_valid_from_date` is enabled in Property Management Settings.
 - **Main code areas:** `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`, `propms/property_management_solution/doctype/lease/lease.py`, the Lease Item and Lease Invoice Schedule DocTypes
@@ -36,34 +36,54 @@ The schedule should instead be reconciled from the lease items before invoicing,
 | The overlap check finds other leases by `Lease.property` only, although `get_all_properties` collects item units | `Lease.validate` | A conflicting lease that holds the unit only as a lease item unit is not detected |
 | `Lease Item.is_active` exists, but no PropMS code reads it | Lease Item | A dead field that confuses users |
 | The invoice run uses the long queue in one job | `enqueue_lease_invoice_auto_create` | A large backlog can hit the queue timeout |
+| For a lease that does not start on the first day of a month, the first row starts on the lease start date with the full frequency as qty, and the next row starts on the first day of the following month. The invoice run derives the period end as start plus qty months. | `make_lease_invoice_schedule`, `_schedule_service_period` | The first two periods overlap, and the overlap guard rejects one of them |
+| The invoice run blocks only `Closed`, `Terminated` and cancelled leases. It does not use `Lease Status.is_active_lease`. | `leaseInvoiceAutoCreate` group processing | Due rows of a lease with any other non-active status are still invoiced |
+| Schedule rows created from the Lease form can carry `lease_item_name` without the `lease_item` link | `lease.js`, Lease Invoice Schedule | The invoice run rejects the row ("missing Lease Item") and the invoice is not created |
 
 Rows linked to a Sales Invoice or Sales Order are already protected from cleanup in `make_lease_invoice_schedule` on v16. The invariant below makes that a rule for every code path.
 
 ### Target model and invariants
 
 - **Schedule key:** lease, item, unit and service period. At most one row per key.
+- **First period:** the first service period of a lease that does not start on the first day of a month ends on the last day of that month.
+- **Lease item link:** `lease_item` is set when a schedule row is created, on every code path, and is mandatory on Lease Invoice Schedule.
 - **Unbilled rows:** rate, qty and dates come from the lease item valid at the start of the service period. They are rewritten on every schedule run.
 - **Billed rows:** a row linked to a submitted Sales Invoice or Sales Order is never changed or deleted.
 - **Surplus rows:** unbilled rows that no longer match a lease item are removed by the schedule run.
 - **`valid_from`:** mandatory when `use_valid_from_date` is on. If there is only one row per item and unit, it defaults to the lease start date.
-- **Locking:** a lease item is locked on the server once `valid_from <= today + days_to_invoice_in_advance`. Later changes go through a new lease item row with a new `valid_from`.
+- **Locking:** a lease item is locked on the server once `valid_from <= today + days_to_invoice_in_advance`. Later changes go through a new lease item row with a new `valid_from`. The lock is active whenever `use_valid_from_date` is on. It has no setting of its own.
 - **Retroactive changes:** an explicit correction action that adjusts the draft invoice, cancels and amends the invoice, or raises a credit or debit note when the period is closed.
+- **Order of lock and correction:** the correction action ships before the lock or together with it, never after it.
+- **Lease status:** the schedule run and the invoice run skip leases whose Lease Status is not marked `is_active_lease`.
+- **Posting date:** an invoice is posted on the first day of its service period, also when it is created late. There is no setting for this. When that period is closed, the correction action applies.
+- **Due date:** taken from `rent_due_day` and `rent_due_basis` on the Lease (calendar day or working day), in the lease company. When they are empty, the customer's payment terms apply.
+- **Overlap check:** compared per unit. When a lease item has no unit, `Lease.property` is used.
+- **Run length:** the invoice run works in batches of a fixed size on the default queue and commits per lease. When due rows remain, it re-enqueues itself. Every batch logs how many invoices it created and how many rows remain. When the remaining count does not fall, the run stops and reports it.
 
 ### Delivery
 
 - **PR 1:** unit-aware schedule key, reconciling schedule run, invariant protecting billed rows, mandatory `valid_from` with a default.
 - **PR 2:** server-side lock on past lease items, and the correction action for retroactive changes.
-- **PR 3:** due date taken from the lease company, plus optional rent due day and due basis fields on Lease.
-- **Follow-ups (small, can ship separately):** overlap check per unit, decision on `Lease Item.is_active`, chunked invoice run.
+- **PR 3:** due date taken from the lease company, plus `rent_due_day` and `rent_due_basis` fields on Lease.
+- **Follow-ups (small, can ship separately):** overlap check per unit, batched invoice run, posting date on the first day of the service period, first period ending at month end, lease status check in both runs, mandatory `lease_item` link on schedule rows.
 
-### Open questions
+### Decisions
 
-1. **Lock switch:** is `use_valid_from_date` enough to switch on the lock, or should it have its own setting?
-2. **Due date fields:** should Lease get native `rent_due_day` and `rent_due_basis` fields (for example, calendar day or working day), with fallback to customer payment terms when they are empty?
-3. **`is_active` on Lease Item:** remove it, or make the schedule and invoice runs respect it?
-4. **Posting date:** when catching up a backlog, should the invoice be posted at the start of the service period or today? Should this be a setting?
-5. **Run length:** should the invoice run work in fixed-size chunks or re-enqueue itself until done?
-6. **Overlap check:** should it compare per unit instead of per `Lease.property`?
+Answers from axessio (16 Dec 2026) to the questions that were open on this item. They are part of the target model above, except number 3.
+
+1. **Lock switch:** `use_valid_from_date` is enough. No separate setting.
+2. **Due date fields:** yes. Lease gets native `rent_due_day` and `rent_due_basis` fields, with fallback to the customer's payment terms when they are empty.
+3. **`is_active` on Lease Item:** deferred, see below.
+4. **Posting date:** the start of the service period. No setting.
+5. **Run length:** fixed-size batches that re-enqueue themselves. About 25 leases per batch is a starting point. Aakvatech sets the number.
+6. **Overlap check:** per unit.
+
+### Deferred
+
+Not to be built yet. An entry here is not agreed by a merge of this file and is not part of the delivery above. It moves into the target model in a later PR, once its condition is met.
+
+- **`Lease Item.is_active` (question 3):** remove the field. An item that ends without a successor gets a new row with amount 0, valid from the end date.
+  **Deferred until:** axessio has switched off its own scheduled script that still writes this field every night. axessio will send the PR that lifts the deferral.
 
 ---
 
