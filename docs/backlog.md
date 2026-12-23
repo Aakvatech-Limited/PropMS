@@ -23,8 +23,9 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
+| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Ready | None | - |
 
-No tasks registered yet. Do not treat the template below as an actual task.
+Do not treat the template below as an actual task.
 
 ## Task details
 
@@ -52,6 +53,44 @@ Copy this template for each new task:
 - Merge / deployment evidence:
 - History (date, change, reason):
 ```
+
+### PM15-001 — Schedule rate follows the Lease Item valid at the period start
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 21 Dec 2026. Related: v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #192, #194) and #180 (unit in the schedule key, not part of this task). The guard that rejects the rows came with #190.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (68cdb84), same code in both. v16 already covers PM15-001.1, but not PM15-001.2.
+- Business impact: rent invoices are not created. On one production site with 528 active leases, 104 of the 257 invoice groups rejected by the run of 22 Dec 2026 failed with "has outdated rate", the largest single cause. Another 66 unbilled rows on 57 leases for January 2027 carry an outdated rate and will be rejected from 1 Jan 2027.
+- Current behavior / reproduction: with `use_valid_from_date` on, the nightly `make_lease_invoice_schedule` writes rows up to the end of the next month.
+  - Cause 1: the rate comes from the Lease Item with the latest `valid_from <= today`, not from the one valid at the start of the period. Example: a lease has rate 100, and rate 110 valid from 1 Jan 2027. The run of 22 Dec 2026 writes the January row with 100.
+  - Cause 2: a row that exists is skipped and never updated. Example: rate 110 valid from 1 Jan 2027 is entered after the January row was written with 100. The row keeps 100.
+  - In both cases `_assert_schedule_rates_current` selects 110 for January and throws, so no invoice is created until someone corrects the row by hand.
+- Expected behavior: the schedule run and the guard select the same Lease Item for a period, and the schedule run corrects unbilled rows itself.
+- Scope / out of scope:
+  - PM15-001.1: a new row takes its rate from the Lease Item valid at the start of its period.
+  - PM15-001.2: each schedule run updates `rate` on the existing unbilled rows of the leases it processes, for rows dated on or after Invoice Start Date. Unbilled means that neither `invoice_number` nor `sales_order_number` is set.
+  - Out of scope: `property_unit` in the schedule key (#180), changes to fields other than `rate`, the lease statuses the run selects, the Lease Item lock and the correction of billed periods (v16 backlog item 1).
+- Dependencies / blockers: none. No DocType change and no data patch. The first run after the update corrects existing rows.
+- Acceptance criteria:
+  - [ ] Cause 1: the January row is created with 110, the December row keeps 100, and both pass `_assert_schedule_rates_current`.
+  - [ ] Cause 2: the next schedule run changes the unbilled January row from 100 to 110, and the invoice run then creates the invoice.
+  - [ ] A row linked to a Sales Invoice or Sales Order, draft or submitted, keeps its rate.
+  - [ ] If the valid Lease Item has amount 0, the unbilled row gets rate 0 and is not invoiced. If the amount changes again later, the row follows.
+  - [ ] If no Lease Item is valid at the start of the period, an existing row stays unchanged and the guard still reports it.
+  - [ ] A second run without Lease Item changes writes nothing.
+  - [ ] With `use_valid_from_date` off, the rates of new and existing rows are the same as before this change.
+  - [ ] Regression tests cover each point above, and the tests for causes 1 and 2 fail on 68cdb84.
+- Implementation notes:
+  - Move the selection in `_assert_schedule_rates_current` into one helper and use it in the schedule run and in the guard. This also keeps rows without `valid_from` and rows with the same `valid_from` consistent.
+  - The period start is `schedule_start_date`, or `date_to_invoice` when that is empty, as in the guard.
+  - Keep the guard. It still protects against changes made between the schedule run and the invoice run.
+  - Update the schedule row only. Do not save the parent Lease, because `Lease.validate` also changes the Property status.
+- Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 68cdb84 by running the unmodified `make_lease_invoice_schedule` and `_assert_schedule_rates_current` against an in-memory stub of Frappe. No bench test yet. Production counts are from read-only queries and the Error Log of 22 Dec 2026.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-22: registered as Ready, because both causes are confirmed in the v15 source.
 
 ## Scheduled implementation instructions
 
