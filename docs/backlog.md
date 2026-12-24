@@ -23,7 +23,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
-| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Ready | None | - |
+| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | PR Open | None | [Implementation branch](https://github.com/Aakvatech-Limited/PropMS/tree/fix/v15-pm15-001-schedule-rates) |
 
 Do not treat the template below as an actual task.
 
@@ -56,7 +56,7 @@ Copy this template for each new task:
 
 ### PM15-001 — Schedule rate follows the Lease Item valid at the period start
 - Priority: P1
-- Status: Ready
+- Status: PR Open
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
 - Source / related issue or PR: axessio, production finding of 21 Dec 2026. Related: v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #192, #194) and #180 (unit in the schedule key, not part of this task). The guard that rejects the rows came with #190.
@@ -87,10 +87,11 @@ Copy this template for each new task:
   - Keep the guard. It still protects against changes made between the schedule run and the invoice run.
   - Update the schedule row only. Do not save the parent Lease, because `Lease.validate` also changes the Property status.
 - Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 68cdb84 by running the unmodified `make_lease_invoice_schedule` and `_assert_schedule_rates_current` against an in-memory stub of Frappe. No bench test yet. Production counts are from read-only queries and the Error Log of 22 Dec 2026.
-- PR: none yet
+- PR: implementation branch `fix/v15-pm15-001-schedule-rates`; draft pending full validation.
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-22: registered as Ready, because both causes are confirmed in the v15 source.
+  - 2026-12-24: implemented shared effective-date selection and unlinked row reconciliation, including zero rates, under the invoice lease lock; restricted schedule endpoint to POST and check Lease write permission before direct rate updates. No schema change. Five isolated Python tests of transcribed selection/reconciliation logic passed. Six repository regression tests added but not run on a bench; full checkout, exact-head package/controller audit, concurrency, real invoice creation and CI remain unverified. No acceptance checkboxes marked complete until bench evidence. PM15-002 is separately proposed in open PR #197 and not included.
 
 ## Scheduled implementation instructions
 
