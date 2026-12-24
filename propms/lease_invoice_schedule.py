@@ -1,9 +1,10 @@
 import frappe
 from frappe import _
 from frappe.query_builder import DocType
-from frappe.utils import add_days, add_months, get_first_day, get_last_day, getdate, today
+from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, today
 
 from propms.auto_custom import app_error_log, makeInvoiceSchedule
+from propms.lease_invoice import _effective_lease_item, _lock_lease
 
 
 def get_aligned_invoice_date(date):
@@ -11,7 +12,23 @@ def get_aligned_invoice_date(date):
 	return get_first_day(date)
 
 
-@frappe.whitelist()
+def _reconcile_unbilled_rates(lease, invoice_start_date):
+	"""Refresh only unlinked rows, under the same lease lock as invoice creation."""
+	rows = frappe.get_all(
+		"Lease Invoice Schedule",
+		filters={"parent": lease.name, "date_to_invoice": (">=", invoice_start_date)},
+		fields=["name", "lease_item", "schedule_start_date", "date_to_invoice", "rate",
+			"invoice_number", "sales_order_number"],
+	)
+	for row in rows:
+		if row.invoice_number or row.sales_order_number:
+			continue
+		current = _effective_lease_item(lease, row.lease_item, row.schedule_start_date or row.date_to_invoice)
+		if current is not None and flt(row.rate, 6) != flt(current.amount, 6):
+			frappe.db.set_value("Lease Invoice Schedule", row.name, "rate", current.amount)
+
+
+@frappe.whitelist(methods=["POST"])
 def make_lease_invoice_schedule():
 	# First check if make_invoice_schedule_up_to_tomorrow_only is enabled
 	settings = frappe.get_single("Property Management Settings")
@@ -42,6 +59,13 @@ def make_lease_invoice_schedule():
 	for lease_name in lease_names:
 		try:
 			lease = frappe.get_doc("Lease", lease_name)
+			if use_valid_from_date:
+				lease.check_permission("write")
+				_lock_lease(lease_name)
+				lease.reload()
+				_reconcile_unbilled_rates(lease, invoice_start_date)
+				# Release the lease lock before continuing the existing generation loop.
+				frappe.db.commit()
 			lease_start = getdate(lease.start_date)
 			schedule_end = getdate(lease.end_date) if lease.end_date else next_month_end
 
@@ -86,23 +110,6 @@ def make_lease_invoice_schedule():
 				# Default to base amount
 				item_amount = item.amount
 
-				# Get the latest active lease item that has valid_from date
-				lease_items = frappe.get_all(
-					"Lease Item",
-					filters={
-						"parent": lease.name,
-						"lease_item": item.lease_item,
-						"valid_from": ("<=", today_date),
-					},
-					fields=["amount", "valid_from"],
-					order_by="valid_from desc",
-					limit=1,
-				)
-
-				# Use amount from the most recent active lease item if found
-				if use_valid_from_date and lease_items:
-					item_amount = lease_items[0].amount
-
 				# Get the first day of the month in which schedule_start falls
 				invoice_date = get_first_day(schedule_start)
 
@@ -121,6 +128,22 @@ def make_lease_invoice_schedule():
 								"date_to_invoice": invoice_date,
 							},
 						)
+
+						if use_valid_from_date:
+							# The stored invoice date can be earlier than the service period.
+							exists = exists or frappe.db.exists(
+								"Lease Invoice Schedule",
+								{
+									"parent": lease.name,
+									"lease_item": item.lease_item,
+									"schedule_start_date": invoice_date,
+								},
+							)
+							current = _effective_lease_item(lease, item.lease_item, invoice_date)
+							if current is None:
+								invoice_date = add_days(invoice_period_end, 1)
+								continue
+							item_amount = current.amount
 
 						if not exists:
 							makeInvoiceSchedule(
