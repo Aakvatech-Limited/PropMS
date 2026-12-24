@@ -88,6 +88,18 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 			)
 
 
+def _effective_lease_item(lease_doc, item_code, start):
+	"""Resolve the same effective item for schedule generation and validation."""
+	matches = [
+		row
+		for row in lease_doc.lease_item
+		if row.lease_item == item_code and (not row.valid_from or getdate(row.valid_from) <= getdate(start))
+	]
+	# Stable sorting preserves child-table order for equal effective dates.
+	matches.sort(key=lambda row: str(row.valid_from or ""), reverse=True)
+	return matches[0] if matches else None
+
+
 def _assert_schedule_rates_current(lease_doc, schedules):
 	"""Fail visibly rather than invoice stale schedule rates after a lease amendment."""
 	use_effective = frappe.db.get_single_value("Property Management Settings", "use_valid_from_date")
@@ -96,12 +108,9 @@ def _assert_schedule_rates_current(lease_doc, schedules):
 		matches = [row for row in lease_doc.lease_item if row.lease_item == schedule.lease_item]
 		if not matches:
 			frappe.throw(_("Schedule {0} refers to a removed Lease Item").format(schedule.name))
-		if use_effective:
-			matches = [row for row in matches if not row.valid_from or getdate(row.valid_from) <= start]
-			if not matches:
-				frappe.throw(_("No effective Lease Item for schedule {0}").format(schedule.name))
-			matches.sort(key=lambda row: str(row.valid_from or ""), reverse=True)
-		current = matches[0]
+		current = _effective_lease_item(lease_doc, schedule.lease_item, start) if use_effective else matches[0]
+		if current is None:
+			frappe.throw(_("No effective Lease Item for schedule {0}").format(schedule.name))
 		if abs(flt(schedule.rate, 6) - flt(current.amount, 6)) > 0.01:
 			frappe.throw(
 				_(
