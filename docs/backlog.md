@@ -23,7 +23,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
-| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | PR Open | None | [Implementation branch](https://github.com/Aakvatech-Limited/PropMS/tree/fix/v15-pm15-001-schedule-rates) |
+| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | PR Open | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 
 Do not treat the template below as an actual task.
 
@@ -87,7 +87,7 @@ Copy this template for each new task:
   - Keep the guard. It still protects against changes made between the schedule run and the invoice run.
   - Update the schedule row only. Do not save the parent Lease, because `Lease.validate` also changes the Property status.
 - Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 68cdb84 by running the unmodified `make_lease_invoice_schedule` and `_assert_schedule_rates_current` against an in-memory stub of Frappe. No bench test yet. Production counts are from read-only queries and the Error Log of 22 Dec 2026.
-- PR: implementation branch `fix/v15-pm15-001-schedule-rates`; draft pending full validation.
+- PR: [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198); draft pending full validation.
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-22: registered as Ready, because both causes are confirmed in the v15 source.
