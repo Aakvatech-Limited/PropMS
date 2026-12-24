@@ -17,8 +17,10 @@ def _reconcile_unbilled_rates(lease, invoice_start_date):
 	rows = frappe.get_all(
 		"Lease Invoice Schedule",
 		filters={"parent": lease.name, "date_to_invoice": (">=", invoice_start_date)},
-		fields=["name", "lease_item", "schedule_start_date", "date_to_invoice", "rate",
-			"invoice_number", "sales_order_number"],
+		fields=[
+			"name", "lease_item", "schedule_start_date", "date_to_invoice", "rate",
+			"invoice_number", "sales_order_number",
+		],
 	)
 	for row in rows:
 		if row.invoice_number or row.sales_order_number:
