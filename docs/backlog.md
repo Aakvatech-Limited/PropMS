@@ -23,7 +23,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
-| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | PR Open | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
+| PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 
 Do not treat the template below as an actual task.
 
@@ -56,7 +56,7 @@ Copy this template for each new task:
 
 ### PM15-001 — Schedule rate follows the Lease Item valid at the period start
 - Priority: P1
-- Status: PR Open
+- Status: Blocked (merged; acceptance validation pending)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
 - Source / related issue or PR: axessio, production finding of 21 Dec 2026. Related: v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #192, #194) and #180 (unit in the schedule key, not part of this task). The guard that rejects the rows came with #190.
@@ -71,7 +71,7 @@ Copy this template for each new task:
   - PM15-001.1: a new row takes its rate from the Lease Item valid at the start of its period.
   - PM15-001.2: each schedule run updates `rate` on the existing unbilled rows of the leases it processes, for rows dated on or after Invoice Start Date. Unbilled means that neither `invoice_number` nor `sales_order_number` is set.
   - Out of scope: `property_unit` in the schedule key (#180), changes to fields other than `rate`, the lease statuses the run selects, the Lease Item lock and the correction of billed periods (v16 backlog item 1).
-- Dependencies / blockers: none. No DocType change and no data patch. The first run after the update corrects existing rows.
+- Dependencies / blockers: no DocType change or data patch. Acceptance remains blocked on Bench regression, real invoice generation and concurrency checks, and CI verification.
 - Acceptance criteria:
   - [ ] Cause 1: the January row is created with 110, the December row keeps 100, and both pass `_assert_schedule_rates_current`.
   - [ ] Cause 2: the next schedule run changes the unbilled January row from 100 to 110, and the invoice run then creates the invoice.
@@ -87,11 +87,13 @@ Copy this template for each new task:
   - Keep the guard. It still protects against changes made between the schedule run and the invoice run.
   - Update the schedule row only. Do not save the parent Lease, because `Lease.validate` also changes the Property status.
 - Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 68cdb84 by running the unmodified `make_lease_invoice_schedule` and `_assert_schedule_rates_current` against an in-memory stub of Frappe. No bench test yet. Production counts are from read-only queries and the Error Log of 22 Dec 2026.
-- PR: [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198); draft pending full validation.
-- Merge / deployment evidence: none yet
+- PR: [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) merged on 2026-12-24; [formatting follow-up branch](https://github.com/Aakvatech-Limited/PropMS/tree/fix/v15-pm15-001-ci-format).
+- Merge / deployment evidence: #198 merged as `a34073bf25db183afe76e3b99c5a05c112311e6e` on 2026-12-24; deployment not verified.
 - History (date, change, reason):
   - 2026-12-22: registered as Ready, because both causes are confirmed in the v15 source.
   - 2026-12-24: implemented shared effective-date selection and unlinked row reconciliation, including zero rates, under the invoice lease lock; restricted schedule endpoint to POST and check Lease write permission before direct rate updates. No schema change. Five isolated Python tests of transcribed selection/reconciliation logic passed. Six repository regression tests added but not run on a bench; full checkout, exact-head package/controller audit, concurrency, real invoice creation and CI remain unverified. No acceptance checkboxes marked complete until bench evidence. PM15-002 is separately proposed in open PR #197 and not included.
+
+  - 2026-12-25: verified #198 merged with the original PR head failing only the Ruff formatter in pre-commit ([run 51486511178](https://github.com/Aakvatech-Limited/PropMS/actions/runs/51486511178)); other three workflows passed. Applied the exact seven formatter hunks from that run to the three affected Python files; context matched and remote file contents re-read. No behavior change intended. New CI and Bench acceptance remain pending; do not mark Done. PM15-002 remains in separate open PR #197 and is not implemented here.
 
 ## Scheduled implementation instructions
 
