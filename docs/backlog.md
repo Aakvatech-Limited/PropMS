@@ -24,6 +24,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | PR Open | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
+| PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | Ready | None | - |
 
 Do not treat the template below as an actual task.
 
@@ -92,6 +93,38 @@ Copy this template for each new task:
 - History (date, change, reason):
   - 2026-12-22: registered as Ready, because both causes are confirmed in the v15 source.
   - 2026-12-24: implemented shared effective-date selection and unlinked row reconciliation, including zero rates, under the invoice lease lock; restricted schedule endpoint to POST and check Lease write permission before direct rate updates. No schema change. Five isolated Python tests of transcribed selection/reconciliation logic passed. Six repository regression tests added but not run on a bench; full checkout, exact-head package/controller audit, concurrency, real invoice creation and CI remain unverified. No acceptance checkboxes marked complete until bench evidence. PM15-002 is separately proposed in open PR #197 and not included.
+
+### PM15-002 — Schedule cleanup never deletes billed rows
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/property_management_solution/doctype/lease/lease.py`
+- Source / related issue or PR: axessio, production finding of 23 Dec 2026. v16 already has this protection: commit 44c5042 for the nightly run, #91 for the form action.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (0ef0c85), same code in both.
+- Business impact: the link between a billed period and its invoice is lost, so the schedule can no longer be reconciled with the ledger. On one production site, the nightly run deleted 527 rows on 59 leases between 16 Oct and 12 Dec 2026 although their invoice still exists. 313 of these invoices are submitted. The invoices themselves are not changed.
+- Current behavior / reproduction: the cleanup deletes schedule rows without checking `invoice_number` or `sales_order_number`. Billed means below that one of the two is set.
+  - Nightly `make_lease_invoice_schedule`: deletes the billed rows of every item code that is no longer in the Lease Item table. Example: a lease bills "Garage" from January to September, then the item is replaced by "Garage with VAT". The next run deletes all nine billed "Garage" rows.
+  - Form action `make_lease_invoice_schedule` in `lease.py`: deletes billed rows in three places, namely rows that start after the lease end date, rows before Invoice Start Date, and rows of a removed item code.
+- Expected behavior: a billed row is never deleted by a cleanup. Unbilled rows are still removed as before.
+- Scope / out of scope:
+  - PM15-002.1: protect billed rows in the nightly run.
+  - PM15-002.2: protect billed rows in all three deletions of the form action.
+  - Out of scope: other v16 changes from 44c5042 and #91, restoring rows that are already deleted, retroactive rows for an item code that is added later (#180).
+- Dependencies / blockers: none. No DocType change and no data patch. PM15-001 changes the same function in `lease_invoice_schedule.py`, so both tasks fit in one PR.
+- Acceptance criteria:
+  - [ ] Nightly run: after an item code is removed from the lease, its rows with an invoice or a Sales Order stay, and its unbilled rows are deleted.
+  - [ ] Form action: billed rows stay in all three cases listed above, and unbilled rows are deleted.
+  - [ ] A row linked to a draft invoice is protected in the same way as a row linked to a submitted invoice.
+  - [ ] The invoice run does not bill a protected row again.
+  - [ ] Regression tests cover each point above, and the tests for billed rows fail on 0ef0c85.
+- Implementation notes:
+  - `lease.py` reads `invoice_number` but not `sales_order_number` in these queries, so add the field.
+  - Use one shared check for "billed" in both files.
+- Validation evidence (commands, results, tested SHA and environment): all four deletions reproduced on 0ef0c85 by running both unmodified functions against an in-memory stub of Frappe. No bench test yet. Production counts are from the Deleted Document records of the nightly run, matched with the Sales Invoices that exist on 23 Dec 2026.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-23: registered as Ready, because the deletions are confirmed in the v15 source and in production data.
 
 ## Scheduled implementation instructions
 
