@@ -108,7 +108,9 @@ def _assert_schedule_rates_current(lease_doc, schedules):
 		matches = [row for row in lease_doc.lease_item if row.lease_item == schedule.lease_item]
 		if not matches:
 			frappe.throw(_("Schedule {0} refers to a removed Lease Item").format(schedule.name))
-		current = _effective_lease_item(lease_doc, schedule.lease_item, start) if use_effective else matches[0]
+		current = (
+			_effective_lease_item(lease_doc, schedule.lease_item, start) if use_effective else matches[0]
+		)
 		if current is None:
 			frappe.throw(_("No effective Lease Item for schedule {0}").format(schedule.name))
 		if abs(flt(schedule.rate, 6) - flt(current.amount, 6)) > 0.01:

@@ -8,14 +8,30 @@ from propms import lease_invoice_schedule as scheduling
 
 
 def item(amount, valid_from=None):
-	return SimpleNamespace(lease_item="Rent", amount=amount, valid_from=valid_from,
-		frequency="Monthly", paid_by="Tenant", currency_code="TZS", witholding_tax=0,
-		invoice_item_group="1", document_type="Sales Invoice")
+	return SimpleNamespace(
+		lease_item="Rent",
+		amount=amount,
+		valid_from=valid_from,
+		frequency="Monthly",
+		paid_by="Tenant",
+		currency_code="TZS",
+		witholding_tax=0,
+		invoice_item_group="1",
+		document_type="Sales Invoice",
+	)
 
 
 def row(name, period, rate, invoice=None, order=None, due=None):
-	return SimpleNamespace(name=name, parent="L1", lease_item="Rent", schedule_start_date=period,
-		date_to_invoice=due or period, rate=rate, invoice_number=invoice, sales_order_number=order)
+	return SimpleNamespace(
+		name=name,
+		parent="L1",
+		lease_item="Rent",
+		schedule_start_date=period,
+		date_to_invoice=due or period,
+		rate=rate,
+		invoice_number=invoice,
+		sales_order_number=order,
+	)
 
 
 class TestScheduleRates(unittest.TestCase):
@@ -38,13 +54,12 @@ class TestScheduleRates(unittest.TestCase):
 			patch.object(scheduling, "makeInvoiceSchedule", side_effect=self.create_row),
 			patch.object(scheduling, "app_error_log") as error,
 		):
-			frappe.get_single.return_value = SimpleNamespace(
-				get=settings.get, use_valid_from_date=enabled
-			)
+			frappe.get_single.return_value = SimpleNamespace(get=settings.get, use_valid_from_date=enabled)
 			frappe.qb.from_.return_value.select.return_value.where.return_value.run.return_value = [("L1",)]
 			frappe.get_doc.return_value = self.lease
 			frappe.get_all.side_effect = lambda doctype, filters, fields: [
-				r for r in self.rows
+				r
+				for r in self.rows
 				if "date_to_invoice" not in filters or r.date_to_invoice >= filters["date_to_invoice"][1]
 			]
 			frappe.db.exists.side_effect = lambda doctype, filters: any(
@@ -78,8 +93,10 @@ class TestScheduleRates(unittest.TestCase):
 
 	def test_new_period_rates_and_repeat(self):
 		self.run_schedule()
-		self.assertEqual([(r.schedule_start_date, r.rate) for r in self.rows],
-			[(date(2026, 12, 1), 100), (date(2027, 1, 1), 110)])
+		self.assertEqual(
+			[(r.schedule_start_date, r.rate) for r in self.rows],
+			[(date(2026, 12, 1), 100), (date(2027, 1, 1), 110)],
+		)
 		self.assert_current(*self.rows)
 		self.writes.clear()
 		self.run_schedule()
@@ -87,8 +104,12 @@ class TestScheduleRates(unittest.TestCase):
 
 	def test_existing_unbilled_reconciled_but_links_preserved(self):
 		jan = date(2027, 1, 1)
-		self.rows = [row("D", date(2026, 12, 1), 100), row("J", jan, 100),
-			row("SI", jan, 100, invoice="INV"), row("SO", jan, 100, order="ORD")]
+		self.rows = [
+			row("D", date(2026, 12, 1), 100),
+			row("J", jan, 100),
+			row("SI", jan, 100, invoice="INV"),
+			row("SO", jan, 100, order="ORD"),
+		]
 		self.run_schedule()
 		self.assertEqual([r.rate for r in self.rows], [100, 110, 100, 100])
 		self.assert_current(*self.rows[:2])
@@ -120,8 +141,10 @@ class TestScheduleRates(unittest.TestCase):
 
 	def test_equal_effective_dates_keep_child_order_and_cutoff(self):
 		self.lease.lease_item.append(item(140, date(2027, 1, 1)))
-		self.rows = [row("old", date(2026, 12, 1), 90, due=date(2026, 11, 25)),
-			row("J", date(2027, 1, 1), 100)]
+		self.rows = [
+			row("old", date(2026, 12, 1), 90, due=date(2026, 11, 25)),
+			row("J", date(2027, 1, 1), 100),
+		]
 		self.run_schedule()
 		self.assertEqual([r.rate for r in self.rows], [90, 110])
 		self.assert_current(self.rows[1])
