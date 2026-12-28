@@ -115,9 +115,9 @@ Not to be built yet. An entry here is not agreed by a merge of this file and is 
 
 ## 3. Lease invoicing: respect the configured concurrent lease limit
 
-- **Status:** In progress (implementation PR; integrated acceptance pending)
+- **Status:** In progress ([#204](https://github.com/Aakvatech-Limited/PropMS/pull/204); integrated acceptance pending)
 - **Priority:** P1 — legitimate recurring invoices can be rejected
-- **Target branch:** `version-16-hotfix` with a separate v15 adaptation (PM15-008).
+- **Target branch:** `version-16-hotfix` with a separate v15 adaptation (PM15-008, [#205](https://github.com/Aakvatech-Limited/PropMS/pull/205)).
 - **Source:** user request 28 Dec 2026; existing configurable maximum active leases (#65/#66), overlapping invoice guard and branch source at `cf3ab2679c64bd48ba08023095811942d5fed240`.
 - **Main code areas:** `propms/lease_invoice.py`, `propms/property_management_solution/doctype/lease/test_lease.py`.
 
