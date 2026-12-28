@@ -23,6 +23,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
+| PM15-007 | P1 | Lease invoicing | Honor Skip End Date when generating and billing open-ended lease schedules | Ready | Coordinate PM15-002, PM15-003 and PM15-004 | - |
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 | PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | PR Open (draft; acceptance blocked) | Bench acceptance | [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) |
 
@@ -54,6 +55,33 @@ Copy this template for each new task:
 - Merge / deployment evidence:
 - History (date, change, reason):
 ```
+
+### PM15-007 — Honor Skip End Date when generating and billing open-ended lease schedules
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/property_management_solution/doctype/lease/lease.py`, `propms/lease_invoice.py`
+- Source / related issue or PR: reported missed lease invoices, 22 Dec 2026; correction requested 28 Dec 2026. v16 backlog item 2. Related: PM15-002 (#200), PM15-003 and PM15-004 in open backlog registration PR #201; PM15-004 concerns the opposite case, a fixed-term lease.
+- Affected versions: confirmed on `version-15-hotfix` (`6f41326c6ad1a94bac527fea42ab52a3c7bbe86a`); v16 hotfix also affected, with additional invoice date validation. Check other supported v15 refs before backporting.
+- Business impact: recurring rent invoices can be missed for an active open-ended lease once its nominal end date passes.
+- Current behavior / reproduction: `get_status_for_lease` and `is_lease_period_overlapping` treat Skip End Date as open-ended. The nightly generator nevertheless chooses `lease.end_date` whenever present (line 78); the form generator deletes unlinked rows after it (line 306), gates generation on it (line 312), and limits/prorates periods against it (lines 396–500). Example: an Active monthly lease with Skip End Date checked and a recorded end date of 30 November remains Active in December, but the schedule generator does not create December's row. The invoice creation paths also derive fractional service ends from the recorded end date (lines 174 and 386–392 of `lease_invoice.py`). Inspect bulk refresh eligibility as well.
+- Expected behavior: Skip End Date means no contractual upper date limit. Generate eligible open-ended rows through a finite rolling horizon, then bill them through the normal workflow without treating the nominal end date (or a planning horizon) as a final service date.
+- Scope / out of scope: update the nightly, form/bulk schedule paths and applicable invoice/service-period calculations. Keep current v15 billing cycle, advance/cutoff semantics, settings, effective rates, taxes, status rules, overlap and duplicate protection. No new field, expiry/status redesign, artificial end-date extension, data patch, or changes to existing invoices. Do not backport v16-only guards or APIs. No live data repair or automatic site-wide setting changes.
+- Dependencies / blockers: coordinate shared cleanup with PM15-002 (#200) and shared date logic with PM15-003/PM15-004 (#201); independently implementable, but do not duplicate or undo those changes. IDs PM15-003 through PM15-006 are reserved in #201, hence PM15-007. Bench acceptance pending.
+- Acceptance criteria:
+  - [ ] Nightly and form/bulk generation create eligible rows beyond a past recorded end date when Skip End Date is checked, including the next due monthly invoice; a blank end date works where the existing schema permits it. The stored end date remains unchanged.
+  - [ ] Use a bounded rolling generation horizon (existing nightly end of next month for period starts) for open-ended leases; a multi-month period starting within it retains its complete service period and quantity, never artificially prorated at the horizon or nominal end date.
+  - [ ] Service dates and quantities on the generated invoice and lines match the planned period, including legitimate fractional periods; periods do not overlap. Preserve the original v15 anchor, existing advance/cutoff and any enabled scheduling settings; do not create new historical rows contrary to existing policy.
+  - [ ] A fixed-term lease with Skip End Date off retains its existing cutoff and final-period proration; coordinate any correction to post-end billing with PM15-004.
+  - [ ] Only genuinely obsolete, unlinked rows may be cleaned up. No otherwise-valid open-ended row is deleted solely for exceeding the recorded end date; draft/submitted Sales Invoice and Sales Order links are protected. Repeating scheduling and invoice jobs creates no duplicate periods or invoices.
+  - [ ] Closed, terminated and cancelled leases do not acquire new recurring invoices. Preserve existing status/expiry semantics, permitted historical billing, effective-rate, tax and overlap checks.
+  - [ ] Regression tests cover nightly, form/bulk, normal invoice creation, past and blank end dates, fixed term, monthly and multi-month periods, mid-month anchors, horizon, advance/cutoff, linked-row preservation and reruns. Document existing settings and a safe preview/catch-up procedure; no live invoicing during validation.
+- Implementation notes: centralize the effective contractual end check where practical; distinguish the finite planning horizon from the actual end date. Use existing v15 APIs and cleanup helper. Do not save parent Lease or change `end_date` to force billing.
+- Validation evidence (commands, results, tested SHA and environment): read-only source review of exact hotfix head `6f41326c6ad1a94bac527fea42ab52a3c7bbe86a` confirms the defect. No Bench tests or production writes performed; integrated regression tests required.
+- PR: none yet (implementation)
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready because the v15 source confirms that Skip End Date is ignored by the schedule end bound and form generation.
 
 ### PM15-001 — Schedule rate follows the Lease Item valid at the period start
 - Priority: P1
