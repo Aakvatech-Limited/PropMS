@@ -113,6 +113,28 @@ Not to be built yet. An entry here is not agreed by a merge of this file and is 
 
 ---
 
+## 3. Lease invoicing: respect the configured concurrent lease limit
+
+- **Status:** In progress (implementation PR; integrated acceptance pending)
+- **Priority:** P1 — legitimate recurring invoices can be rejected
+- **Target branch:** `version-16-hotfix` with a separate v15 adaptation (PM15-008).
+- **Source:** user request 28 Dec 2026; existing configurable maximum active leases (#65/#66), overlapping invoice guard and branch source at `cf3ab2679c64bd48ba08023095811942d5fed240`.
+- **Main code areas:** `propms/lease_invoice.py`, `propms/property_management_solution/doctype/lease/test_lease.py`.
+
+### Problem and correction
+
+Lease activation already supports `Property.max_active_leases`, falling back through Property Management Settings to 1. The Sales Invoice overlap guard nevertheless rejects a second lease with the same customer, property, item and overlapping service period, even when the property allows multiple concurrent leases. v15 has a site-specific exception; v16 does not. Use the existing generic limit in both branches, rather than any customer-specific custom field, arrangement or billing-component concept.
+
+- [ ] With a limit of 2, two independent, eligible leases on the same property can bill the same customer/item/service period; a third overlapping billed lease is rejected. Count distinct lease IDs, not invoices. A property override wins; zero uses the system setting and the default remains 1.
+- [ ] An exact same-lease retry reuses its existing draft/submitted invoice; any further charge for the same lease/customer/item and overlapping service period is rejected even when the limit is increased. Nonmatching items/properties and cancelled invoices retain the existing behavior.
+- [ ] Preserve overlap protection for related renewals/amendments, including a shared ancestor, closed/cancelled/noneligible leases and periods outside their contracts. Respect open-ended semantics when checking contractual coverage and permit legitimate historical Expired leases within their dates.
+- [ ] Manual and automatic invoice paths use the same check. Serialize concurrent decisions on the Property and use locking reads of candidate invoices/lines; preserve existing per-lease locking and Sales Order behavior. Verify on a disposable Bench with simultaneous jobs, actual invoice creation and reuse.
+- [ ] No new fields, settings, hooks, changes to lease activation or production records. Maasairani owns its existing custom fields; this fix has no dependency on its app.
+
+**Validation:** eleven source-extracted regression tests of the real functions and test class passed with Frappe DB/API stubs on 28 Dec 2026 (same-lease retry, blocked duplicate, distinct lease count, limit/fallback, lineage, period/status, nonmatching lines and Sales Order behavior). Python syntax checked; real Bench and simultaneous transaction tests remain pending. Existing Frappe v16 `get_value` and `get_values` locking-read APIs verified from source. Do not mark Done until integrated evidence is recorded.
+
+---
+
 ## Done
 
 _Nothing yet._
