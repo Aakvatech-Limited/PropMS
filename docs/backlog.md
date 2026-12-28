@@ -30,6 +30,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | Ready | PM15-002 | - |
 | PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Ready | None | - |
 | PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Ready | None | - |
+| PM15-008 | P1 | Lease invoicing | Respect the configured concurrent lease limit in invoice overlap protection | PR Open (draft; integrated acceptance pending) | Bench acceptance | Implementation PR |
 
 Do not treat the template below as an actual task.
 
@@ -284,6 +285,32 @@ Copy this template for each new task:
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because the missing check is confirmed in the v15 source and in production data.
+
+### PM15-008 — Respect the configured concurrent lease limit in invoice overlap protection
+- Priority: P1
+- Status: PR Open (draft; integrated acceptance pending)
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice.py`, `propms/property_management_solution/doctype/lease/test_lease.py`
+- Source / related issue or PR: user request 28 Dec 2026; #65/#66 (existing configurable maximum active leases); v16 backlog item 3.
+- Affected versions: confirmed on `version-15-hotfix` (`dd8f89329e8d836cc1a276606b617ffe2cf11ccd`); separate v16 hotfix implementation.
+- Business impact: a Property can permit multiple concurrent leases, yet the invoice overlap guard does not use that limit. The v15 site-specific component exemption may also allow overlaps without observing the configured capacity.
+- Current behavior / reproduction: create two independently valid leases for the same property and customer, with the same item and overlapping service period. The guard either rejects the second invoice or bypasses protection based on a site-specific field, regardless of Property's maximum active leases.
+- Expected behavior: use `Property.max_active_leases`, falling back to the system setting and default 1; allow independent concurrent lease invoices within that limit and always prevent a duplicate charge for the same lease/customer/item and overlapping service period.
+- Scope / out of scope: remove the site-specific dependency from PropMS; use standard fields only. Preserve exact invoice recovery, renewal/amendment overlap checks, existing eligibility/cutoff policy, linked schedule protection and Sales Order behavior. No new fields, hooks, lease activation changes, site data changes or deployment.
+- Dependencies / blockers: None for source implementation. Bench acceptance, concurrent transaction validation, packaging/controller audit and CI pending.
+- Acceptance criteria:
+  - [ ] Limit 2 permits two independent eligible leases for the same property/customer/item and dates, rejects a third, and counts distinct lease IDs rather than number of overlapping invoices. Property override, system fallback and default 1 work.
+  - [ ] A second same-lease charge is blocked even with a higher limit; exact interrupted-run retries recover the existing draft/submitted invoice. Different item/property and cancelled-invoice behavior stays unchanged.
+  - [ ] Related renewal/amendment lineages, closed/cancelled/noneligible leases and overlapping periods outside a contract are not exempt. Open-ended and valid Expired historical leases are handled according to contract dates.
+  - [ ] Both manual and automatic generation use the same guard. Property-level serialization and locking reads prevent exceeding the configured overlap limit during concurrent generation; existing per-lease lock remains.
+  - [ ] Regression tests cover all cases; validate real invoices and concurrent jobs on a disposable v15 Bench.
+- Implementation notes: remove all customer-specific component checks in the guard; use `max_active_leases` and standard Lease fields only. Preserve the exact retry first. Use the existing v15 DB `for_update` and `get_values` APIs; do not import v16-only Lease Status helpers.
+- Validation evidence (commands, results, tested SHA and environment): 11 isolated regression tests of the actual new functions and committed test class passed with Python 3.12 and Frappe DB/API stubs, 28 Dec 2026. Syntax checks passed. Frappe v15 locking-read API verified from source. Bench, concurrent jobs and real invoice creation not tested yet.
+- PR: implementation PR (draft).
+- Merge / deployment evidence: none.
+- History (date, change, reason):
+  - 2026-12-28: registered and implemented, with mocked regression evidence; integrated acceptance remains pending.
+
 
 ## Scheduled implementation instructions
 
