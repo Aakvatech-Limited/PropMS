@@ -30,7 +30,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | Ready | PM15-002 | - |
 | PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Ready | None | - |
 | PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Ready | None | - |
-| PM15-008 | P1 | Lease invoicing | Respect the configured concurrent lease limit in invoice overlap protection | PR Open (draft; integrated acceptance pending) | Bench acceptance | Implementation PR |
+| PM15-008 | P1 | Lease invoicing | Respect the configured concurrent lease limit in invoice overlap protection | PR Open (draft; integrated acceptance pending) | Bench acceptance | [#205](https://github.com/Aakvatech-Limited/PropMS/pull/205) |
 
 Do not treat the template below as an actual task.
 
@@ -306,7 +306,7 @@ Copy this template for each new task:
   - [ ] Regression tests cover all cases; validate real invoices and concurrent jobs on a disposable v15 Bench.
 - Implementation notes: remove all customer-specific component checks in the guard; use `max_active_leases` and standard Lease fields only. Preserve the exact retry first. Use the existing v15 DB `for_update` and `get_values` APIs; do not import v16-only Lease Status helpers.
 - Validation evidence (commands, results, tested SHA and environment): 11 isolated regression tests of the actual new functions and committed test class passed with Python 3.12 and Frappe DB/API stubs, 28 Dec 2026. Syntax checks passed. Frappe v15 locking-read API verified from source. Bench, concurrent jobs and real invoice creation not tested yet.
-- PR: implementation PR (draft).
+- PR: [#205](https://github.com/Aakvatech-Limited/PropMS/pull/205) (draft); v16 counterpart [#204](https://github.com/Aakvatech-Limited/PropMS/pull/204).
 - Merge / deployment evidence: none.
 - History (date, change, reason):
   - 2026-12-28: registered and implemented, with mocked regression evidence; integrated acceptance remains pending.
