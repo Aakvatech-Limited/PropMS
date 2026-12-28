@@ -87,6 +87,32 @@ Not to be built yet. An entry here is not agreed by a merge of this file and is 
 
 ---
 
+## 2. Lease invoicing: honor Skip End Date for open-ended leases
+
+- **Status:** Agreed (not started)
+- **Priority:** P1 — missed recurring rental invoices
+- **Target branch:** `version-16-hotfix`; separately adapt to `version-15-hotfix` (PM15-007; the backlogs and invoice validation paths differ).
+- **Source:** reported missed lease invoices, 22 Dec 2026; correction requested 28 Dec 2026. Confirmed by source review at `e5200c7075dee14e1ae8f4c058381930b73dafe0`.
+- **Main code areas:** `propms/lease_invoice_schedule.py`, `propms/property_management_solution/doctype/lease/lease.py`, `propms/lease_invoice.py`.
+
+### Problem
+
+`get_status_for_lease` and `is_lease_period_overlapping` already interpret `skip_end_date` as open-ended. However, the nightly `make_lease_invoice_schedule` (line 48) uses the recorded `end_date` whenever present, even if Skip End Date is checked. The Lease form action (lines 324, 346–348, 471–475) deletes unlinked rows after that date, requires an end date, and limits/prorates new periods to it. The bulk refresh selector (`getAllLease`, line 299) also filters by end date. The invoice service-period guard (`_schedule_service_period`, lines 87–105) requires and enforces the recorded end date; fractional invoice quantities elsewhere also derive the end of service from it. An active open-ended lease can therefore stop scheduling or reject otherwise valid invoices after its nominal end date. No production records have been changed.
+
+### Required correction and acceptance criteria
+
+- [ ] Reuse the existing Skip End Date field. Treat a lease with it checked as having no contractual upper bound, consistent with status/overlap logic. Preserve the stored end date; do not extend it artificially or introduce a new field. Handle a blank end date as open-ended where the existing schema permits it.
+- [ ] Nightly and form/bulk schedule generation for eligible open-ended leases continue through a finite rolling planning horizon (existing nightly end-of-next-month horizon for period starts). The horizon is not a contractual end: complete a monthly, bi-monthly, quarterly, half-yearly or annual period without artificial final-period proration. Respect the existing billing anchor, advance days, actual invoice date, Invoice Start Date/cutoff, and backdated opt-in.
+- [ ] Align service-period validation and invoice/line service dates and quantities with that rule, including legitimate fractional periods. Keep the lower start-date bound, effective-rate/overlap/duplicate guards and existing fixed-term end-date validation; do not remove validations indiscriminately.
+- [ ] Do not delete otherwise valid open-ended rows just because their dates exceed the recorded end date. Preserve all rows linked to a Sales Invoice or Sales Order (draft or submitted); only clean genuinely obsolete unlinked rows using existing safeguards.
+- [ ] An eligible active lease with Skip End Date checked and a past recorded end date generates the next due schedule/invoice through the normal workflow. A blank end date is tested where supported. A fixed-term lease retains its existing end-date cutoff and final-period proration. Closed, terminated or cancelled leases must not start recurring billing; preserve status/expiry semantics and authorized historical billing.
+- [ ] Regression tests cover nightly, form/bulk and invoice creation, monthly and multi-month periods crossing the nominal end date and rolling horizon, mid-month starts without overlaps, invoice-in-advance and cutoff/backdated settings, repeated runs, linked-row protection, effective rates/taxes and eligibility. Coordinate shared period/date logic with item 1; no wider reconciliation or status redesign.
+- [ ] Confirm existing schedule/automatic invoice settings and document the normal safe catch-up process (preview missing periods and duplicate checks before invoicing). Do not enable settings for all sites, change lease amounts or dates, generate live invoices, or deploy a repair as part of implementation validation.
+
+**Validation:** source review confirms the inconsistent date bounds; Bench regression tests and integrated invoice creation are required before closing. No schema change or migration/data patch is planned.
+
+---
+
 ## Done
 
 _Nothing yet._
