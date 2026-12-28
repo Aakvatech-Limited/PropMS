@@ -5,6 +5,7 @@ from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day,
 
 from propms.auto_custom import app_error_log, makeInvoiceSchedule
 from propms.lease_invoice import _effective_lease_item, _lock_lease
+from propms.lease_schedule_cleanup import delete_unbilled_schedule
 
 
 def get_aligned_invoice_date(date):
@@ -84,11 +85,13 @@ def make_lease_invoice_schedule():
 			# Clean up schedule entries for removed lease items
 			lease_item_names = [li.lease_item for li in lease.lease_item]
 			schedule_items = frappe.get_all(
-				"Lease Invoice Schedule", filters={"parent": lease.name}, fields=["name", "lease_item"]
+				"Lease Invoice Schedule",
+				filters={"parent": lease.name},
+				fields=["name", "lease_item", "invoice_number", "sales_order_number"],
 			)
 			for s in schedule_items:
 				if s.lease_item not in lease_item_names:
-					frappe.delete_doc("Lease Invoice Schedule", s.name)
+					delete_unbilled_schedule(lease.name, s)
 
 			# Frequency map
 			freq_map = {
