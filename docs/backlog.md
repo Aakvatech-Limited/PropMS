@@ -26,6 +26,10 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-007 | P1 | Lease invoicing | Honor Skip End Date when generating and billing open-ended lease schedules | Ready | Coordinate PM15-002, PM15-003 and PM15-004 | - |
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 | PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | PR Open (draft; acceptance blocked) | Bench acceptance | [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) |
+| PM15-003 | P1 | Lease invoicing | First partial month is planned and billed up to the month end | Ready | PM15-001 | - |
+| PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | Ready | PM15-002 | - |
+| PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Ready | None | - |
+| PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Ready | None | - |
 
 Do not treat the template below as an actual task.
 
@@ -157,6 +161,129 @@ Copy this template for each new task:
 - History (date, change, reason):
   - 2026-12-23: registered as Ready, because the deletions are confirmed in the v15 source and in production data.
   - 2026-12-28: PM15-002.1 and PM15-002.2 implemented at all four cleanup call sites, using a shared guard for both invoice and order links. A candidate without links is re-read under the existing invoice lease lock and a row lock before normal deletion; missing or moved rows are skipped. Frappe v15 get_value supports for_update. Four isolated helper tests passed with Frappe and lease locking mocked (helper blob `cd6e627b8a6fe15531e8acd489d4f80068fe3cf6`, initial test blob `62633e9f47f3bc3ad0c942610e9d04dd0d830673`); two additional route tests committed but not executed on Bench. Actual invoice generation, concurrency, installed-site permissions, full controller/package audit and CI remain pending. No schema change or data repair. No acceptance boxes marked complete until integrated validation.
+
+### PM15-003 — First partial month is planned and billed up to the month end
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 28 Dec 2026. Related: v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`), "First period" in the target model. v16 already plans the first month, but still bills it as start date plus one month.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (6f41326), same code in both.
+- Business impact: rent for the first month, or for the month after it, is not invoiced. On one production site, 14 of the 46 leases that started in 2026 started after the first day of a month. The nightly run planned the first month of none of them and logged no error. The rows were then added by hand, and the invoice run still cannot bill them all: on 6 leases the first month is rejected, on 5 leases the first full month. These are 11 of the 87 overlap rejections per day. On the other 3 leases both invoices exist, with overlapping periods.
+- Current behavior / reproduction: example with a lease that starts on 15 May. The Lease Item has rate 500 valid from 15 May and rate 1000 valid from 1 June.
+  - Cause 1: the nightly `make_lease_invoice_schedule` starts at the first day of the start month (1 May) and only creates rows dated on or after the lease start. 1 May is skipped, so the first row is 1 June.
+  - Cause 2: `_create_schedule_group` and `makeInvoice` calculate the period end as start plus `qty` months. A row dated 15 May with `qty` 1 is billed until 14 June. `_assert_no_period_overlap` then rejects the row that comes second: the June row, or the 15 May row if June is already billed.
+- Expected behavior: the nightly run creates a first row dated on the lease start. Its service period ends on the last day of that month, and the next period starts on the first day of the following month.
+- Scope / out of scope:
+  - PM15-003.1: the nightly run creates the first row on the lease start date, if that date is on or after Invoice Start Date and the lease has no schedule row for this item code yet. Leases that are already planned or billed do not get a first row afterwards, so no site receives invoices for past months because of the update.
+  - PM15-003.2: the invoice and its lines bill a row dated on the lease start date until the end of its last calendar month. This applies when `make_invoice_schedule_up_to_tomorrow_only` is on, because only then the next row starts on the first day of a month.
+  - Out of scope: proration (the rate stays the one of the Lease Item valid on the lease start, so a site prorates with its own Lease Item row), the last partial month, `property_unit` in the schedule key (#180), and correcting the period of existing invoices.
+- Dependencies / blockers: PM15-001 (merged), which selects the rate valid at the period start. No DocType change and no data patch. This task does not need to ship together with PM15-001 and PM15-002.
+- Acceptance criteria:
+  - [ ] In the example, the nightly run creates a row for 15 May with rate 500 and a row for 1 June with rate 1000.
+  - [ ] The invoice run bills 15 to 31 May and 1 to 30 June. Both invoices are created, whichever row is billed first. The service dates on the invoice lines match the invoice period.
+  - [ ] A quarterly item on the same lease is billed from 15 May to 31 July, and its next period starts on 1 August.
+  - [ ] A lease that starts on 15 May and already has rows for June and July gets no row for May. A second nightly run writes nothing.
+  - [ ] An item code that is added later and is valid from 1 July gets rows from 1 July on, and none for May or June.
+  - [ ] Rows and periods stay the same for a lease that starts on the first day of a month, and for a lease that started before Invoice Start Date.
+  - [ ] With `make_invoice_schedule_up_to_tomorrow_only` off, rows from the form action keep their current period (15 May to 14 June). A row dated in the middle of a month that is not the lease start keeps its period in both settings.
+  - [ ] A second invoice for a period that is really billed already is still rejected.
+  - [ ] Regression tests cover each point above, and the tests for causes 1 and 2 fail on 6f41326.
+- Implementation notes:
+  - The nightly run already ends its periods with `get_last_day(add_months(invoice_date, freq - 1))`. Put the period end into one helper and use it in both places that calculate it for the invoice.
+  - The period start is `schedule_start_date`, or `date_to_invoice` when that is empty. Rows entered in the Lease form can have no `schedule_start_date`.
+- Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 6f41326 by running the unmodified `make_lease_invoice_schedule` and `_create_schedule_group` against an in-memory stub of Frappe, with both billing orders. A trial fix with the scope above gave the expected rows and periods for every example in the acceptance criteria, in the same stub. No bench test yet. Production counts are from read-only queries on 28 Dec 2026 and the Error Log of 27 Dec 2026.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready, because both causes are confirmed in the v15 source and in production data.
+
+### PM15-004 — Rows after the lease end are removed and never billed
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 16 Dec 2026, confirmed on 28 Dec 2026. Related: PM15-002 (the shared cleanup helper) and v16 backlog item 1 on `version-16-hotfix`.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (6f41326), same behavior in both.
+- Business impact: tenants are invoiced for months after the end of their lease. On one production site, 77 schedule rows and 46 draft invoices on 18 leases had to be removed by hand on 16 Dec 2026. On 28 Dec 2026, two more leases that end before 1 Jan 2027 still have unbilled rows for that day. On one of them, the lease of the next tenant is billed on the same day.
+- Current behavior / reproduction: the nightly run writes rows up to the end of the next month. Example: a lease has no end date, and the run of 1 December writes the January row. On 10 December the end date is set to 31 December.
+  - Cause 1: the nightly run does not remove the January row. It has no cleanup by date, and it no longer reads the lease once the status is Expired. Only the form action in `lease.py` deletes rows after the end date.
+  - Cause 2: the invoice run does not compare the period with the end date. `_create_schedule_group` blocks only Closed, Terminated and cancelled leases, so it creates an invoice for 1 to 31 January.
+- Expected behavior: an unbilled row whose service period starts after the lease end date is removed by the nightly run and is never invoiced.
+- Scope / out of scope:
+  - PM15-004.1: the nightly run deletes unbilled rows that start after the end date, on every lease with an end date, whatever its status.
+  - PM15-004.2: the invoice run rejects such a row, for the case that the end date changed after the last nightly run.
+  - Both apply only when Skip End Date is off. `get_status_for_lease` and `is_lease_period_overlapping` already treat a lease with Skip End Date as open-ended, so these leases keep their current behavior.
+  - Out of scope: the last partial month (a row that starts on or before the end date), a block for more lease statuses (v16 backlog item 1), and invoices that already exist.
+- Dependencies / blockers: PM15-002 (merged), for `delete_unbilled_schedule`. No DocType change and no data patch.
+- Acceptance criteria:
+  - [ ] In the example, the next nightly run deletes the January row, for a lease that is still Active and for a lease that is already Expired.
+  - [ ] If the end date is set after the nightly run, the invoice run creates no invoice for the January row and logs the reason. Other leases are still billed.
+  - [ ] A row linked to a Sales Invoice or Sales Order stays, also when it starts after the end date.
+  - [ ] An unbilled row of an Expired lease that starts on or before the end date is still invoiced.
+  - [ ] A lease without an end date, and a lease with Skip End Date on, keep their rows and are billed as before.
+  - [ ] If the end date is moved to a later date, the next nightly run of the active lease creates the missing rows again.
+  - [ ] Regression tests cover each point above, and the tests for causes 1 and 2 fail on 6f41326.
+- Implementation notes:
+  - The period start is `schedule_start_date`, or `date_to_invoice` when that is empty. A row that is invoiced after the lease end for a period before it must still be billed.
+  - Do not backport `_schedule_service_period` from v16 as it is. It also rejects every lease without an end date ("requires a start and end date"). On the site above, 493 of 528 active leases have no end date.
+- Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 6f41326 by running the unmodified `make_lease_invoice_schedule` and `_create_schedule_group` against an in-memory stub of Frappe, for an Active and an Expired lease. No bench test yet. Production counts are from read-only queries on 28 Dec 2026 and the cleanup record of 16 Dec 2026.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready, because both causes are confirmed in the v15 source and in production data.
+
+### PM15-005 — Invoice run finishes a full month in one run
+- Priority: P2
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 7 Dec 2026, confirmed on 28 Dec 2026. Related: "Run length" in v16 backlog item 1 on `version-16-hotfix`.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (6f41326), same code in both.
+- Business impact: on a site with many leases, part of the monthly rent invoices is created one or more days late. On one production site, two runs stopped after about 26 minutes with due rows left: 442 invoices on 7 Dec 2026 and 846 on 10 Dec 2026. The run of 11 Dec 2026 created the remaining 365. On 1 Jan 2027, rows of 488 leases are due on the same day.
+- Current behavior / reproduction: `enqueue_lease_invoice_auto_create` calls `frappe.enqueue` with `queue="long"` and without `timeout`, so the job gets the default of the long queue, 1500 seconds (`get_queues_timeout` in Frappe v15). At 1500 seconds, RQ raises `JobTimeoutException` inside the loop. The `except Exception` in `leaseInvoiceAutoCreate` records it as a failed group and the loop continues, until the worker kills the job about 60 seconds later.
+- Expected behavior: one run processes all due rows of a month.
+- Scope / out of scope:
+  - PM15-005.1: `enqueue_lease_invoice_auto_create` passes an explicit `timeout` of 7200 seconds.
+  - Out of scope: batches that re-enqueue themselves (v16 backlog item 1), and a faster invoice creation.
+- Dependencies / blockers: none. No DocType change and no data patch.
+- Acceptance criteria:
+  - [ ] The job is enqueued on the long queue with a timeout of 7200 seconds.
+  - [ ] Order, commit per group and error logging of the run stay the same.
+  - [ ] A regression test checks the arguments of the `frappe.enqueue` call.
+- Implementation notes: each group is committed on its own and the lease is locked, so a run that takes longer cannot bill a row twice, even if someone starts a second run at the same time.
+- Validation evidence (commands, results, tested SHA and environment): code of 6f41326, `get_queues_timeout` in Frappe `version-15` and `rq` 1.15.1 (the version Frappe v15 pins) read on 28 Dec 2026. On the production site, the first and the last invoice of the two runs are 1,552 and 1,555 seconds apart. The run processes leases by name, and the second run started at the lease where the first one had stopped. No bench test yet.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready, because the cause is confirmed in the source and in production data.
+
+### PM15-006 — Draft leases are not billed
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 15 Dec 2026, confirmed on 28 Dec 2026. Related: "Lease status" in the target model of v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #194). v16 does not have this check yet either.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (6f41326), same code in both.
+- Business impact: invoices are created for contracts that are not signed or never came into force. On one production site, 4 draft leases with a start date of 1 Jan 2027 are due in the run of that day. One draft invoice for a lease with the status Not Materialized already exists.
+- Current behavior / reproduction: the Lease form can write schedule rows before the lease is signed. The nightly schedule run only plans leases with the status Active or Renewal to Previous Lease, but `_create_schedule_group` blocks only Closed, Terminated and cancelled leases. A due row of a lease with the status Draft or Not Materialized is therefore invoiced.
+- Expected behavior: the invoice run does not bill a lease with the status Draft or Not Materialized. Its rows stay open. When the lease becomes active, the next run bills them.
+- Scope / out of scope:
+  - PM15-006.1: `_create_schedule_group` treats Draft and Not Materialized like Closed and Terminated.
+  - All other statuses stay as they are, also an empty status. An Expired lease must still be billed for open periods before its end date.
+  - Out of scope: the configurable `is_active_lease` flag of the v16 Lease Status master, and rows after the lease end (PM15-004).
+- Dependencies / blockers: none. No DocType change and no data patch.
+- Acceptance criteria:
+  - [ ] A due row of a Draft lease and of a Not Materialized lease creates no invoice. The run logs the reason and bills all other leases.
+  - [ ] After the lease is set to Active, the next run bills the same row.
+  - [ ] Leases with the status Active, Upcoming, Vacating, Expired, Renewal to Previous Lease, Adendum to Previous Lease or an empty status are billed as before.
+  - [ ] Regression tests cover each point above, and the tests for Draft and Not Materialized fail on 6f41326.
+- Implementation notes: sites that bill leases and leave them in Draft must set the correct status first. Mention this in the release notes.
+- Validation evidence (commands, results, tested SHA and environment): reproduced on 6f41326 by running the unmodified `_create_schedule_group` against an in-memory stub of Frappe. Rows of a Draft and of a Not Materialized lease are invoiced, a row of a Closed lease is rejected. Production counts are from read-only queries on 28 Dec 2026. No bench test yet.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready, because the missing check is confirmed in the v15 source and in production data.
 
 ## Scheduled implementation instructions
 
