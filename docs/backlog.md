@@ -28,6 +28,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-003 | P1 | Lease invoicing | First partial month is planned and billed up to the month end | Ready | PM15-001 | - |
 | PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | Ready | PM15-002 | - |
 | PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Ready | None | - |
+| PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Ready | None | - |
 
 Do not treat the template below as an actual task.
 
@@ -228,6 +229,33 @@ Copy this template for each new task:
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because the cause is confirmed in the source and in production data.
+
+### PM15-006 — Draft leases are not billed
+- Priority: P1
+- Status: Ready
+- Type: Bug
+- Area: Lease invoicing, `propms/lease_invoice.py`
+- Source / related issue or PR: axessio, production finding of 15 Dec 2026, confirmed on 28 Dec 2026. Related: "Lease status" in the target model of v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #194). v16 does not have this check yet either.
+- Affected versions: `version-15` (4b85bd2) and `version-15-hotfix` (6f41326), same code in both.
+- Business impact: invoices are created for contracts that are not signed or never came into force. On one production site, 4 draft leases with a start date of 1 Jan 2027 are due in the run of that day. One draft invoice for a lease with the status Not Materialized already exists.
+- Current behavior / reproduction: the Lease form can write schedule rows before the lease is signed. The nightly schedule run only plans leases with the status Active or Renewal to Previous Lease, but `_create_schedule_group` blocks only Closed, Terminated and cancelled leases. A due row of a lease with the status Draft or Not Materialized is therefore invoiced.
+- Expected behavior: the invoice run does not bill a lease with the status Draft or Not Materialized. Its rows stay open. When the lease becomes active, the next run bills them.
+- Scope / out of scope:
+  - PM15-006.1: `_create_schedule_group` treats Draft and Not Materialized like Closed and Terminated.
+  - All other statuses stay as they are, also an empty status. An Expired lease must still be billed for open periods before its end date.
+  - Out of scope: the configurable `is_active_lease` flag of the v16 Lease Status master, and rows after the lease end (PM15-004).
+- Dependencies / blockers: none. No DocType change and no data patch.
+- Acceptance criteria:
+  - [ ] A due row of a Draft lease and of a Not Materialized lease creates no invoice. The run logs the reason and bills all other leases.
+  - [ ] After the lease is set to Active, the next run bills the same row.
+  - [ ] Leases with the status Active, Upcoming, Vacating, Expired, Renewal to Previous Lease, Adendum to Previous Lease or an empty status are billed as before.
+  - [ ] Regression tests cover each point above, and the tests for Draft and Not Materialized fail on 6f41326.
+- Implementation notes: sites that bill leases and leave them in Draft must set the correct status first. Mention this in the release notes.
+- Validation evidence (commands, results, tested SHA and environment): reproduced on 6f41326 by running the unmodified `_create_schedule_group` against an in-memory stub of Frappe. Rows of a Draft and of a Not Materialized lease are invoiced, a row of a Closed lease is rejected. Production counts are from read-only queries on 28 Dec 2026. No bench test yet.
+- PR: none yet
+- Merge / deployment evidence: none yet
+- History (date, change, reason):
+  - 2026-12-28: registered as Ready, because the missing check is confirmed in the v15 source and in production data.
 
 ## Scheduled implementation instructions
 
