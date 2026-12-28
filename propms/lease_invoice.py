@@ -182,11 +182,15 @@ def _schedule_service_period(lease_doc, schedule):
 		frappe.throw(_("Lease {0} requires a start and end date").format(lease_doc.name))
 	start_date = schedule.schedule_start_date or schedule.date_to_invoice
 	if not start_date or flt(schedule.qty) <= 0:
-		frappe.throw(_("Schedule {0} requires a service start date and positive quantity").format(schedule.name))
+		frappe.throw(
+			_("Schedule {0} requires a service start date and positive quantity").format(schedule.name)
+		)
 	start = getdate(start_date)
 	lease_start, lease_end = getdate(lease_doc.start_date), getdate(lease_doc.end_date)
-	end = lease_end if schedule.qty != int(schedule.qty) else getdate(
-		add_days(add_months(start, schedule.qty), -1)
+	end = (
+		lease_end
+		if schedule.qty != int(schedule.qty)
+		else getdate(add_days(add_months(start, schedule.qty), -1))
 	)
 	if not lease_start <= start <= end <= lease_end:
 		frappe.throw(
@@ -199,9 +203,7 @@ def _schedule_service_period(lease_doc, schedule):
 
 def _assert_schedule_rates_current(lease_doc, schedules):
 	"""Fail visibly rather than invoice stale schedule rates after a lease amendment."""
-	use_effective = frappe.db.get_single_value(
-		"Property Management Settings", "use_valid_from_date"
-	)
+	use_effective = frappe.db.get_single_value("Property Management Settings", "use_valid_from_date")
 	for schedule in schedules:
 		start, end = _schedule_service_period(lease_doc, schedule)
 		matches = [row for row in lease_doc.lease_item if row.lease_item == schedule.lease_item]
@@ -210,9 +212,9 @@ def _assert_schedule_rates_current(lease_doc, schedules):
 		if use_effective:
 			if any(row.valid_from and start < getdate(row.valid_from) <= end for row in matches):
 				frappe.throw(
-					_("Schedule {0} crosses a Lease Item effective date; reconcile the schedule before invoicing").format(
-						schedule.name
-					)
+					_(
+						"Schedule {0} crosses a Lease Item effective date; reconcile the schedule before invoicing"
+					).format(schedule.name)
 				)
 			matches = [row for row in matches if not row.valid_from or getdate(row.valid_from) <= start]
 			if not matches:
@@ -221,10 +223,10 @@ def _assert_schedule_rates_current(lease_doc, schedules):
 		current = matches[0]
 		if abs(flt(schedule.rate, 6) - flt(current.amount, 6)) > 0.01:
 			frappe.throw(
-				_("Schedule {0} has outdated rate {1}; Lease Item rate is {2}. "
-				  "Reconcile the schedule before invoicing.").format(
-					schedule.name, schedule.rate, current.amount
-				)
+				_(
+					"Schedule {0} has outdated rate {1}; Lease Item rate is {2}. "
+					"Reconcile the schedule before invoicing."
+				).format(schedule.name, schedule.rate, current.amount)
 			)
 
 
@@ -232,10 +234,7 @@ def _lock_lease(lease):
 	"""Serialize manual and scheduled generators until this transaction commits."""
 	lease_table = frappe.qb.DocType("Lease")
 	return (
-		frappe.qb.from_(lease_table)
-		.select(lease_table.name)
-		.where(lease_table.name == lease)
-		.for_update()
+		frappe.qb.from_(lease_table).select(lease_table.name).where(lease_table.name == lease).for_update()
 	).run()
 
 
@@ -254,7 +253,7 @@ def app_error_log(title, error):
 
 def _apply_lease_withholding_rates(doc, items, persist=False):
 	"""Apply explicit scheduled WHT to supported transaction item fields."""
-	for source, target in zip(items, doc.items):
+	for source, target in zip(items, doc.items, strict=False):
 		value = source.get("withholding_tax_rate")
 		if value is None or not target.meta.has_field("withholding_tax_rate"):
 			continue
@@ -305,12 +304,16 @@ def makeInvoice(
 		)
 		if existing:
 			return existing
-		_assert_no_period_overlap(doctype, lease, str(customer), schedule_start_date, subs_end_date, items_data)
+		_assert_no_period_overlap(
+			doctype, lease, str(customer), schedule_start_date, subs_end_date, items_data
+		)
 		is_accrued = any(item.get("enable_deferred_revenue") for item in items_data)
 		invoice_posting_date = date if (is_accrued and date) else today()
 		for item in items_data:
 			item["item_tax_template"] = resolve_item_tax_template(
-				item["item_code"], company, invoice_posting_date,
+				item["item_code"],
+				company,
+				invoice_posting_date,
 				explicit=item.get("item_tax_template"),
 				base_net_rate=flt(item.get("rate")) * flt(item.get("qty")),
 			) or item.get("item_tax_template")
@@ -342,7 +345,7 @@ def makeInvoice(
 		doc.set_missing_values()
 		# Ensure an explicitly selected Lease Item template is not lost when
 		# ERPNext fills missing values before tax calculation and submission.
-		for source, invoice_item in zip(items_data, doc.items):
+		for source, invoice_item in zip(items_data, doc.items, strict=False):
 			if source.get("item_tax_template"):
 				invoice_item.item_tax_template = source["item_tax_template"]
 		if doc.taxes_and_charges:
@@ -366,7 +369,7 @@ def makeInvoice(
 			doc.submit()
 
 		# Roll back rather than commit an invoice with a conflicting submit-time WHT.
-		for source, target in zip(items_data, doc.items):
+		for source, target in zip(items_data, doc.items, strict=False):
 			value = source.get("withholding_tax_rate")
 			if value is not None and target.meta.has_field("withholding_tax_rate"):
 				if flt(target.get("withholding_tax_rate")) != flt(value):
@@ -421,16 +424,25 @@ def leaseInvoiceAutoCreate():
 			"rate": ["!=", 0],
 		},
 		fields=[
-			"name", "parent", "paid_by", "invoice_item_group",
-			"date_to_invoice", "currency", "document_type",
+			"name",
+			"parent",
+			"paid_by",
+			"invoice_item_group",
+			"date_to_invoice",
+			"currency",
+			"document_type",
 		],
 		order_by="parent, paid_by, invoice_item_group, date_to_invoice, currency, name",
 	)
 	groups = {}
 	for row in rows:
 		key = (
-			row.parent, row.paid_by, row.invoice_item_group,
-			str(row.date_to_invoice), row.currency, row.document_type or "Sales Invoice",
+			row.parent,
+			row.paid_by,
+			row.invoice_item_group,
+			str(row.date_to_invoice),
+			row.currency,
+			row.document_type or "Sales Invoice",
 		)
 		groups.setdefault(key, []).append(row.name)
 
@@ -464,7 +476,9 @@ def _create_schedule_group(lease_name, schedule_names):
 
 	lease_doc = frappe.get_doc("Lease", lease_name)
 	if lease_doc.docstatus == 2 or lease_doc.lease_status in ("Closed", "Terminated"):
-		frappe.throw(_("Lease {0} is closed, terminated or cancelled; invoicing is blocked").format(lease_name))
+		frappe.throw(
+			_("Lease {0} is closed, terminated or cancelled; invoicing is blocked").format(lease_name)
+		)
 	missing_items = [row.name for row in pending if not row.lease_item]
 	if missing_items:
 		frappe.throw(
@@ -487,10 +501,13 @@ def _create_schedule_group(lease_name, schedule_names):
 			"service_end_date": str(end_date),
 		}
 		# An effective Lease Item may differ between successive billing periods.
-		matching = [lease_item for lease_item in lease_doc.lease_item if lease_item.lease_item == row.lease_item]
+		matching = [
+			lease_item for lease_item in lease_doc.lease_item if lease_item.lease_item == row.lease_item
+		]
 		if frappe.db.get_single_value("Property Management Settings", "use_valid_from_date"):
 			matching = [
-				lease_item for lease_item in matching
+				lease_item
+				for lease_item in matching
 				if not lease_item.valid_from or getdate(lease_item.valid_from) <= getdate(start_date)
 			]
 			matching.sort(key=lambda lease_item: str(lease_item.valid_from or ""), reverse=True)
@@ -508,8 +525,13 @@ def _create_schedule_group(lease_name, schedule_names):
 
 	last = pending[-1]
 	invoice = makeInvoice(
-		last.date_to_invoice, last.paid_by, json.dumps(items), last.currency,
-		lease_name, last.lease_item, last.qty,
+		last.date_to_invoice,
+		last.paid_by,
+		json.dumps(items),
+		last.currency,
+		lease_name,
+		last.lease_item,
+		last.qty,
 		last.schedule_start_date or last.date_to_invoice,
 		doctype=last.document_type or "Sales Invoice",
 	)
@@ -524,4 +546,3 @@ def enqueue_lease_invoice_auto_create():
 	"""Enqueue leaseInvoiceAutoCreate as a background job on the 'long' queue."""
 	frappe.enqueue("propms.lease_invoice.leaseInvoiceAutoCreate", queue="long", now=False)
 	return "Lease invoice auto creation has been queued. You will be notified once done."
-
