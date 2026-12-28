@@ -6,7 +6,11 @@ from unittest.mock import patch
 
 from frappe import _dict
 
-from propms.lease_status_utils import get_active_lease_statuses, get_overlap_blocking_statuses, is_active_lease_status
+from propms.lease_status_utils import (
+	get_active_lease_statuses,
+	get_overlap_blocking_statuses,
+	is_active_lease_status,
+)
 from propms.property_management_solution.doctype.lease.lease import (
 	is_lease_period_overlapping,
 )
@@ -56,7 +60,9 @@ class TestLeaseStatusClassification(unittest.TestCase):
 	def test_overlap_statuses_are_independent(self, get_all):
 		get_all.return_value = ["Upcoming", "Active"]
 		self.assertIn("Upcoming", get_overlap_blocking_statuses())
-		get_all.assert_called_once_with("Lease Status", filters={"blocks_overlapping_leases": 1}, pluck="name")
+		get_all.assert_called_once_with(
+			"Lease Status", filters={"blocks_overlapping_leases": 1}, pluck="name"
+		)
 
 	@patch("propms.lease_status_utils.frappe.db.get_value")
 	def test_lease_status_flag(self, get_value):
@@ -82,8 +88,10 @@ class TestRenewalAttachmentLinks(unittest.TestCase):
 			("File", "FILE-NEW"): file,
 		}[(doctype, name)]
 		get_all.side_effect = [
-			[_dict(name="FILE-OLD", file_url="/private/files/old.pdf", attached_to_field=None),
-			 _dict(name="FILE-NEW", file_url="/private/files/new.pdf", attached_to_field=None)],
+			[
+				_dict(name="FILE-OLD", file_url="/private/files/old.pdf", attached_to_field=None),
+				_dict(name="FILE-NEW", file_url="/private/files/new.pdf", attached_to_field=None),
+			],
 			[_dict(file_url="/private/files/old.pdf", attached_to_field=None)],
 		]
 		self.assertEqual(copy_renewal_attachment_links("OLD", "NEW"), 1)
@@ -94,6 +102,7 @@ class TestRenewalAttachmentLinks(unittest.TestCase):
 	@patch("propms.property_management_solution.doctype.lease.lease.frappe.get_doc")
 	def test_rejects_cross_customer_renewal(self, get_doc):
 		import frappe
+
 		from propms.property_management_solution.doctype.lease.lease import copy_renewal_attachment_links
 
 		get_doc.side_effect = [
@@ -116,7 +125,10 @@ class TestAutomaticLeaseExpiryFlag(unittest.TestCase):
 		get_single_value.return_value = "0"
 		self.assertFalse(is_automatic_lease_expiry_enabled())
 
-	@patch("propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled", return_value=False)
+	@patch(
+		"propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled",
+		return_value=False,
+	)
 	def test_save_does_not_expire_when_disabled(self, _flag):
 		from propms.property_management_solution.doctype.lease.lease import Lease
 
@@ -128,7 +140,10 @@ class TestAutomaticLeaseExpiryFlag(unittest.TestCase):
 		lease.set_lease_status()
 		self.assertEqual(lease.lease_status, "Active")
 
-	@patch("propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled", return_value=True)
+	@patch(
+		"propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled",
+		return_value=True,
+	)
 	def test_save_expires_when_enabled(self, _flag):
 		from propms.property_management_solution.doctype.lease.lease import Lease
 
@@ -143,12 +158,21 @@ class TestAutomaticLeaseExpiryFlag(unittest.TestCase):
 	@patch("propms.property_management_solution.doctype.lease.lease.frappe.db.commit")
 	@patch("propms.property_management_solution.doctype.lease.lease.frappe.db.set_value")
 	@patch("propms.property_management_solution.doctype.lease.lease.frappe.get_all")
-	@patch("propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled", return_value=False)
+	@patch(
+		"propms.property_management_solution.doctype.lease.lease.is_automatic_lease_expiry_enabled",
+		return_value=False,
+	)
 	def test_daily_scheduler_skips_expiry_when_disabled(self, _flag, get_all, set_value, _commit):
 		from propms.property_management_solution.doctype.lease.lease import update_lease_statuses
 
 		get_all.return_value = [
-			_dict(name="LEASE-001", lease_status="Active", start_date="2020-01-01", end_date="2020-12-31", skip_end_date=0)
+			_dict(
+				name="LEASE-001",
+				lease_status="Active",
+				start_date="2020-01-01",
+				end_date="2020-12-31",
+				skip_end_date=0,
+			)
 		]
 		update_lease_statuses()
 		set_value.assert_not_called()
@@ -217,9 +241,7 @@ class TestLeaseInvoiceOverlap(unittest.TestCase):
 
 	def add_invoice(self, lease, item="Rent"):
 		name = f"INV-{len(self.invoices) + 1}"
-		self.invoices.append(
-			_dict(name=name, lease=lease, from_date="2026-11-01", to_date="2026-11-30")
-		)
+		self.invoices.append(_dict(name=name, lease=lease, from_date="2026-11-01", to_date="2026-11-30"))
 		self.invoice_items[name] = [item]
 
 	def check_overlap(self, doctype="Sales Invoice"):
