@@ -24,7 +24,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
-| PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | Ready | None | - |
+| PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | In Progress (draft PR pending) | Bench acceptance | [implementation branch](https://github.com/Aakvatech-Limited/PropMS/tree/fix/v15-pm15-002-billed-schedule-protection) |
 
 Do not treat the template below as an actual task.
 
@@ -95,9 +95,11 @@ Copy this template for each new task:
   - 2026-12-24: implemented shared effective-date selection and unlinked row reconciliation, including zero rates, under the invoice lease lock; restricted schedule endpoint to POST and check Lease write permission before direct rate updates. No schema change. Five isolated Python tests of transcribed selection/reconciliation logic passed. Six repository regression tests added but not run on a bench; full checkout, exact-head package/controller audit, concurrency, real invoice creation and CI remain unverified. No acceptance checkboxes marked complete until bench evidence. PM15-002 is separately proposed in open PR #197 and not included.
   - 2026-12-25: verified #198 merged with the original PR head failing only the Ruff formatter in pre-commit ([run 51486511178](https://github.com/Aakvatech-Limited/PropMS/actions/runs/51486511178)); other three workflows passed. Applied the exact seven formatter hunks from that run to the three affected Python files; context matched and remote file contents re-read. No behavior change intended. New CI and Bench acceptance remain pending; do not mark Done. PM15-002 remains in separate open PR #197 and is not implemented here.
 
+  - 2026-12-28: #199 merged on 2026-12-27; all four workflows (No Raw SQL, Semantic Commits, Linters, Pre-commit) passed at `18783ba5a567cf2af1b043b71e963903b8feff53`. Bench acceptance remains blocked.
+
 ### PM15-002 — Schedule cleanup never deletes billed rows
 - Priority: P1
-- Status: Ready
+- Status: In Progress (draft PR pending; acceptance validation blocked)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/property_management_solution/doctype/lease/lease.py`
 - Source / related issue or PR: axessio, production finding of 23 Dec 2026. v16 already has this protection: commit 44c5042 for the nightly run, #91 for the form action.
@@ -122,10 +124,11 @@ Copy this template for each new task:
   - `lease.py` reads `invoice_number` but not `sales_order_number` in these queries, so add the field.
   - Use one shared check for "billed" in both files.
 - Validation evidence (commands, results, tested SHA and environment): all four deletions reproduced on 0ef0c85 by running both unmodified functions against an in-memory stub of Frappe. No bench test yet. Production counts are from the Deleted Document records of the nightly run, matched with the Sales Invoices that exist on 23 Dec 2026.
-- PR: none yet
-- Merge / deployment evidence: none yet
+- PR: implementation branch `fix/v15-pm15-002-billed-schedule-protection`; registration PR #197 merged on 2026-12-27.
+- Merge / deployment evidence: implementation not merged or deployed.
 - History (date, change, reason):
   - 2026-12-23: registered as Ready, because the deletions are confirmed in the v15 source and in production data.
+  - 2026-12-28: PM15-002.1 and PM15-002.2 implemented at all four cleanup call sites, using a shared guard for both invoice and order links. A candidate without links is re-read under the existing invoice lease lock and a row lock before normal deletion; missing or moved rows are skipped. Frappe v15 get_value supports for_update. Four isolated helper tests passed with Frappe and lease locking mocked (helper blob `cd6e627b8a6fe15531e8acd489d4f80068fe3cf6`, initial test blob `62633e9f47f3bc3ad0c942610e9d04dd0d830673`); two additional route tests committed but not executed on Bench. Actual invoice generation, concurrency, installed-site permissions, full controller/package audit and CI remain pending. No schema change or data repair. No acceptance boxes marked complete until integrated validation.
 
 ## Scheduled implementation instructions
 
