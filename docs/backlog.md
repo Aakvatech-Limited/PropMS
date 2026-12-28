@@ -24,7 +24,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | ID | Priority | Area | Summary | Status | Dependencies | PR |
 | --- | --- | --- | --- | --- | --- | --- |
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
-| PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | In Progress (draft PR pending) | Bench acceptance | [implementation branch](https://github.com/Aakvatech-Limited/PropMS/tree/fix/v15-pm15-002-billed-schedule-protection) |
+| PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | PR Open (draft; acceptance blocked) | Bench acceptance | [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) |
 
 Do not treat the template below as an actual task.
 
@@ -99,7 +99,7 @@ Copy this template for each new task:
 
 ### PM15-002 — Schedule cleanup never deletes billed rows
 - Priority: P1
-- Status: In Progress (draft PR pending; acceptance validation blocked)
+- Status: PR Open (draft; acceptance validation blocked)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/property_management_solution/doctype/lease/lease.py`
 - Source / related issue or PR: axessio, production finding of 23 Dec 2026. v16 already has this protection: commit 44c5042 for the nightly run, #91 for the form action.
@@ -124,7 +124,7 @@ Copy this template for each new task:
   - `lease.py` reads `invoice_number` but not `sales_order_number` in these queries, so add the field.
   - Use one shared check for "billed" in both files.
 - Validation evidence (commands, results, tested SHA and environment): all four deletions reproduced on 0ef0c85 by running both unmodified functions against an in-memory stub of Frappe. No bench test yet. Production counts are from the Deleted Document records of the nightly run, matched with the Sales Invoices that exist on 23 Dec 2026.
-- PR: implementation branch `fix/v15-pm15-002-billed-schedule-protection`; registration PR #197 merged on 2026-12-27.
+- PR: [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) (draft); registration PR #197 merged on 2026-12-27.
 - Merge / deployment evidence: implementation not merged or deployed.
 - History (date, change, reason):
   - 2026-12-23: registered as Ready, because the deletions are confirmed in the v15 source and in production data.
