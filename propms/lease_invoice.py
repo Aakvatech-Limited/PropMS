@@ -7,8 +7,9 @@ import frappe.share
 from erpnext.accounts.party import get_due_date
 from erpnext.controllers.accounts_controller import get_taxes_and_charges
 from frappe import _
-from frappe.utils import add_days, add_months, flt, getdate, today
+from frappe.utils import add_days, add_months, cint, flt, getdate, today
 
+from propms.lease_status_utils import is_active_lease_status
 from propms.lease_tax import resolve_item_tax_template, validate_company_tax_template
 
 
@@ -47,17 +48,80 @@ def _existing_invoice(doctype, lease, customer, currency, start_date, end_date, 
 			return existing
 
 
-def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_date, items):
-	"""Reject another bill for the same property, item and overlapping period.
+def _get_invoice_lease(lease_name):
+	return frappe.db.get_value(
+		"Lease",
+		lease_name,
+		[
+			"property",
+			"lease_status",
+			"docstatus",
+			"start_date",
+			"end_date",
+			"skip_end_date",
+			"renewed_from",
+			"amended_from",
+		],
+		as_dict=True,
+	)
 
-	This also catches invoices issued under a closed predecessor lease. Exact
-	idempotent retries are handled first by _existing_invoice().
+
+def _lease_lineage(lease_name, get_lease):
+	"""Treat renewals/amendments as the same billing lineage, not independent leases."""
+	seen = set()
+	pending = [lease_name]
+	while pending:
+		name = pending.pop()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		lease = get_lease(name)
+		if lease:
+			pending.extend((lease.renewed_from, lease.amended_from))
+	return seen
+
+
+def _lease_covers_period(lease, start_date, end_date):
+	if not lease or lease.docstatus == 2 or not lease.start_date:
+		return False
+	if not (lease.lease_status == "Expired" or is_active_lease_status(lease.lease_status)):
+		return False
+	return getdate(lease.start_date) <= start_date and (
+		lease.skip_end_date or not lease.end_date or end_date <= getdate(lease.end_date)
+	)
+
+
+def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_date, items):
+	"""Allow independent concurrent leases up to the property's configured limit.
+
+	An exact retry is handled by _existing_invoice first. A second charge for
+	the same lease/item/period, or a related renewal/amendment, is never exempt.
 	"""
 	if doctype != "Sales Invoice":
 		return
-	property_name = frappe.db.get_value("Lease", lease_name, "property")
+
+	leases = {}
+
+	def get_lease(name):
+		if name not in leases:
+			leases[name] = _get_invoice_lease(name)
+		return leases[name]
+
+	lease = get_lease(lease_name)
+	if not lease or not lease.property:
+		frappe.throw(_("Lease {0} requires a Property").format(lease_name))
+	property_name = lease.property
+	# Serialize invoice decisions for this property in addition to the per-lease lock.
+	# Locking reads of existing invoices/lines below see commits made while waiting.
+	property_limit = frappe.db.get_value("Property", property_name, "max_active_leases", for_update=True)
+	max_allowed = max(
+		1,
+		cint(property_limit)
+		or cint(frappe.db.get_single_value("Property Management Settings", "max_active_leases"))
+		or 1,
+	)
 	item_codes = {row.get("item_code") for row in items}
-	candidates = frappe.get_all(
+	candidates = frappe.db.get_values(
 		"Sales Invoice",
 		filters={
 			"customer": customer,
@@ -65,22 +129,50 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 			"to_date": [">=", start_date],
 			"docstatus": ["<", 2],
 		},
-		fields=["name", "lease", "from_date", "to_date"],
+		fieldname=["name", "lease", "from_date", "to_date"],
+		as_dict=True,
+		for_update=True,
 	)
+	other_leases = set()
 	for row in candidates:
 		if not row.lease:
 			continue
-		if frappe.db.get_value("Lease", row.lease, "property") != property_name:
+		other = get_lease(row.lease)
+		if not other or other.property != property_name:
 			continue
-		existing_items = frappe.get_all(
-			"Sales Invoice Item", filters={"parent": row.name}, pluck="item_code"
+		existing_items = frappe.db.get_values(
+			"Sales Invoice Item",
+			filters={"parent": row.name},
+			fieldname="item_code",
+			pluck=True,
+			for_update=True,
 		)
-		if item_codes.intersection(existing_items):
+		if not item_codes.intersection(existing_items):
+			continue
+
+		overlap_start = max(getdate(start_date), getdate(row.from_date))
+		overlap_end = min(getdate(end_date), getdate(row.to_date))
+		if (
+			row.lease == lease_name
+			or max_allowed == 1
+			or _lease_lineage(lease_name, get_lease) & _lease_lineage(row.lease, get_lease)
+			or not _lease_covers_period(lease, overlap_start, overlap_end)
+			or not _lease_covers_period(other, overlap_start, overlap_end)
+		):
 			frappe.throw(
-				_("Invoice {0} already bills an overlapping period for property {1}; "
-				  "review the earlier invoice and lease before generating another.").format(
-					row.name, property_name
-				)
+				_(
+					"Invoice {0} already bills an overlapping period for property {1}; "
+					"review the earlier invoice and lease before generating another."
+				).format(row.name, property_name)
+			)
+
+		other_leases.add(row.lease)
+		if len(other_leases) >= max_allowed:
+			frappe.throw(
+				_(
+					"Overlapping lease invoices for property {0} would exceed the "
+					"maximum active leases allowed ({1}); review invoice {2}."
+				).format(property_name, max_allowed, row.name)
 			)
 
 
