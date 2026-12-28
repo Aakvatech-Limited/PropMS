@@ -112,9 +112,7 @@ class TestLeaseInvoiceOverlap(unittest.TestCase):
 
 	def add_invoice(self, lease, item="Rent"):
 		name = f"INV-{len(self.invoices) + 1}"
-		self.invoices.append(
-			_dict(name=name, lease=lease, from_date="2026-11-01", to_date="2026-11-30")
-		)
+		self.invoices.append(_dict(name=name, lease=lease, from_date="2026-11-01", to_date="2026-11-30"))
 		self.invoice_items[name] = [item]
 
 	def check_overlap(self, doctype="Sales Invoice"):
