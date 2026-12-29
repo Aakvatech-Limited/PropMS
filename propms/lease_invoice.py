@@ -474,6 +474,8 @@ def _create_schedule_group(lease_name, schedule_names):
 		frappe.throw(
 			_("Lease {0} is closed, terminated or cancelled; invoicing is blocked").format(lease_name)
 		)
+	if lease_doc.lease_status in ("Draft", "Not Materialized"):
+		frappe.throw(_("Lease {0} is {1}; invoicing is blocked").format(lease_name, lease_doc.lease_status))
 	_assert_schedule_rates_current(lease_doc, pending)
 	lease_end_date = lease_doc.end_date
 	company = lease_doc.company
@@ -523,5 +525,5 @@ def _create_schedule_group(lease_name, schedule_names):
 @frappe.whitelist(methods=["POST"])
 def enqueue_lease_invoice_auto_create():
 	"""Enqueue leaseInvoiceAutoCreate as a background job on the 'long' queue."""
-	frappe.enqueue("propms.lease_invoice.leaseInvoiceAutoCreate", queue="long", now=False)
+	frappe.enqueue("propms.lease_invoice.leaseInvoiceAutoCreate", queue="long", timeout=7200, now=False)
 	return "Lease invoice auto creation has been queued. You will be notified once done."
