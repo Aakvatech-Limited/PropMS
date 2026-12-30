@@ -72,6 +72,7 @@ class TestScheduleCleanupRoutes(unittest.TestCase):
 		with (
 			patch.object(scheduling, "frappe") as frappe,
 			patch.object(scheduling, "today", return_value="2026-12-28"),
+			patch.object(scheduling, "_cleanup_post_end_schedules"),
 			patch.object(scheduling, "app_error_log") as error,
 			patch.object(cleanup, "frappe", frappe),
 			patch.object(cleanup, "_lock_lease"),
@@ -113,3 +114,38 @@ class TestScheduleCleanupRoutes(unittest.TestCase):
 				[call("Lease Invoice Schedule", group[-1].name) for group in groups],
 			)
 			error.assert_not_called()
+
+
+class TestPostContractCleanup(unittest.TestCase):
+	def test_all_statuses_and_fresh_dates_and_links(self):
+		from propms import lease_invoice_schedule as scheduling
+
+		contract = SimpleNamespace(end_date=date(2026, 12, 31), skip_end_date=0)
+		open_ended = SimpleNamespace(end_date=date(2026, 12, 31), skip_end_date=1)
+		candidates = [
+			SimpleNamespace(name="after", schedule_start_date="2027-01-01", date_to_invoice="2026-12-15"),
+			SimpleNamespace(name="historical", schedule_start_date="2026-12-31", date_to_invoice="2027-01-01"),
+			SimpleNamespace(name="fallback", schedule_start_date=None, date_to_invoice="2027-01-01"),
+		]
+		fresh_after = SimpleNamespace(**vars(candidates[0]), invoice_number=None, sales_order_number=None)
+		fresh_linked = SimpleNamespace(**vars(candidates[2]), invoice_number="SI", sales_order_number=None)
+		with (
+			patch.object(scheduling, "frappe") as frappe,
+			patch.object(scheduling, "_lock_lease"),
+			patch.object(scheduling, "delete_unbilled_schedule") as delete,
+			patch.object(scheduling, "app_error_log") as error,
+		):
+			frappe.get_all.side_effect = [["ACTIVE", "EXPIRED", "OPEN"], candidates, candidates]
+			frappe.db.get_value.side_effect = [
+				contract, fresh_after, fresh_linked, contract, fresh_after, fresh_linked, open_ended
+			]
+			scheduling._cleanup_post_end_schedules()
+			self.assertEqual(
+				delete.call_args_list,
+				[
+					call("ACTIVE", fresh_after), call("ACTIVE", fresh_linked),
+					call("EXPIRED", fresh_after), call("EXPIRED", fresh_linked),
+				],
+			)
+			error.assert_not_called()
+			frappe.get_all.assert_any_call("Lease", filters={"end_date": ["is", "set"]}, pluck="name")
