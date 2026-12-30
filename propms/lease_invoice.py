@@ -453,6 +453,14 @@ def leaseInvoiceAutoCreate():
 	return result
 
 
+def _starts_after_contract_end(lease, row):
+	"""Use the service start, not the potentially advanced invoice date."""
+	if not lease.end_date or cint(getattr(lease, "skip_end_date", 0)):
+		return False
+	start = row.schedule_start_date or row.date_to_invoice
+	return bool(start and getdate(start) > getdate(lease.end_date))
+
+
 def _create_schedule_group(lease_name, schedule_names):
 	_lock_lease(lease_name)
 	# Re-read after the lock: another worker may already have processed these rows.
@@ -476,6 +484,13 @@ def _create_schedule_group(lease_name, schedule_names):
 		)
 	if lease_doc.lease_status in ("Draft", "Not Materialized"):
 		frappe.throw(_("Lease {0} is {1}; invoicing is blocked").format(lease_name, lease_doc.lease_status))
+	for row in pending:
+		if _starts_after_contract_end(lease_doc, row):
+			frappe.throw(
+				_("Schedule {0} starts after the contractual end of Lease {1}; invoicing is blocked").format(
+					row.name, lease_name
+				)
+			)
 	_assert_schedule_rates_current(lease_doc, pending)
 	lease_end_date = lease_doc.end_date
 	company = lease_doc.company
