@@ -27,7 +27,7 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 | PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | Blocked (merged; acceptance pending) | Bench acceptance | [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) |
 | PM15-003 | P1 | Lease invoicing | First partial month is planned and billed up to the month end | Ready | PM15-001 | - |
-| PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | PR Open (draft; acceptance pending) | PM15-002 | Implementation branch |
+| PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | PR Open (draft; acceptance pending) | PM15-002 | [#207](https://github.com/Aakvatech-Limited/PropMS/pull/207) |
 | PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Blocked (merged; acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
 | PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Blocked (merged; acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
 | PM15-008 | P1 | Lease invoicing | Respect the configured concurrent lease limit in invoice overlap protection | Blocked (merged; acceptance pending) | Bench acceptance | [#205](https://github.com/Aakvatech-Limited/PropMS/pull/205) |
@@ -231,7 +231,7 @@ Copy this template for each new task:
   - The period start is `schedule_start_date`, or `date_to_invoice` when that is empty. A row that is invoiced after the lease end for a period before it must still be billed.
   - Do not backport `_schedule_service_period` from v16 as it is. It also rejects every lease without an end date ("requires a start and end date"). On the site above, 493 of 528 active leases have no end date.
 - Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 6f41326 by running the unmodified `make_lease_invoice_schedule` and `_create_schedule_group` against an in-memory stub of Frappe, for an Active and an Expired lease. No bench test yet. Production counts are from read-only queries on 28 Dec 2026 and the cleanup record of 16 Dec 2026.
-- PR: implementation branch `fix/v15-pm15-004-contract-end` (draft PR pending)
+- PR: [#207](https://github.com/Aakvatech-Limited/PropMS/pull/207) (draft)
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because both causes are confirmed in the v15 source and in production data.
