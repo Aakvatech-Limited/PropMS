@@ -4,7 +4,7 @@ from frappe.query_builder import DocType
 from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, today
 
 from propms.auto_custom import app_error_log, makeInvoiceSchedule
-from propms.lease_invoice import _effective_lease_item, _lock_lease
+from propms.lease_invoice import _effective_lease_item, _lock_lease, _starts_after_contract_end
 from propms.lease_schedule_cleanup import delete_unbilled_schedule
 
 
@@ -36,6 +36,47 @@ def _reconcile_unbilled_rates(lease, invoice_start_date):
 			frappe.db.set_value("Lease Invoice Schedule", row.name, "rate", current.amount)
 
 
+def _cleanup_post_end_schedules():
+	"""Remove unlinked post-contract rows even for leases no longer Active."""
+	lease_names = frappe.get_all("Lease", filters={"end_date": ["is", "set"]}, pluck="name")
+	for lease_name in lease_names:
+		frappe.db.savepoint("post_end_schedule_cleanup")
+		try:
+			lease = frappe.get_doc("Lease", lease_name)
+			lease.check_permission("write")
+			_lock_lease(lease_name)
+			contract = frappe.db.get_value(
+				"Lease", lease_name, ["end_date", "skip_end_date"], as_dict=True, for_update=True
+			)
+			if contract and contract.end_date and not contract.skip_end_date:
+				rows = frappe.get_all(
+					"Lease Invoice Schedule",
+					filters={
+						"parent": lease_name,
+						"invoice_number": ["is", "not set"],
+						"sales_order_number": ["is", "not set"],
+					},
+					fields=["name", "schedule_start_date", "date_to_invoice"],
+				)
+				for row in rows:
+					if not _starts_after_contract_end(contract, row):
+						continue
+					current = frappe.db.get_value(
+						"Lease Invoice Schedule",
+						{"name": row.name, "parent": lease_name},
+						["name", "schedule_start_date", "date_to_invoice", "invoice_number", "sales_order_number"],
+						as_dict=True,
+						for_update=True,
+					)
+					if current and _starts_after_contract_end(contract, current):
+						delete_unbilled_schedule(lease_name, current)
+			frappe.db.commit()
+		except Exception as e:
+			frappe.db.rollback(save_point="post_end_schedule_cleanup")
+			app_error_log(frappe.session.user, f"{lease_name}: post-contract schedule cleanup: {e}")
+			frappe.db.commit()
+
+
 @frappe.whitelist(methods=["POST"])
 def make_lease_invoice_schedule():
 	# First check if make_invoice_schedule_up_to_tomorrow_only is enabled
@@ -52,6 +93,8 @@ def make_lease_invoice_schedule():
 
 	if not invoice_start_date:
 		frappe.throw(_("Please set Invoice Start Date in Property Management Settings"))
+
+	_cleanup_post_end_schedules()
 
 	Lease = DocType("Lease")
 	query = (
