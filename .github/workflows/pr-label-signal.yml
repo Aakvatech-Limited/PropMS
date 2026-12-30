@@ -1,0 +1,12 @@
+name: PR label signal
+
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  shared:
+    uses: Aakvatech-Limited/frappe-maintenance/.github/workflows/pr-label-signal-reusable.yml@main
