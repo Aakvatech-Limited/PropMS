@@ -80,9 +80,7 @@ class TestLeaseWithholdingRates(unittest.TestCase):
 				meta = Mock()
 				meta.has_field.return_value = True
 				row = SimpleNamespace(meta=meta, withholding_tax_rate=15)
-				_apply_lease_withholding_rates(
-					SimpleNamespace(items=[row]), [{"withholding_tax_rate": rate}]
-				)
+				_apply_lease_withholding_rates(SimpleNamespace(items=[row]), [{"withholding_tax_rate": rate}])
 				self.assertEqual(row.withholding_tax_rate, rate)
 
 	def test_optional_field_absent_is_ignored(self):
@@ -94,9 +92,7 @@ class TestLeaseWithholdingRates(unittest.TestCase):
 		meta = Mock()
 		meta.has_field.return_value = False
 		row = SimpleNamespace(meta=meta)
-		_apply_lease_withholding_rates(
-			SimpleNamespace(items=[row]), [{"withholding_tax_rate": 10}]
-		)
+		_apply_lease_withholding_rates(SimpleNamespace(items=[row]), [{"withholding_tax_rate": 10}])
 		self.assertFalse(hasattr(row, "withholding_tax_rate"))
 
 	def test_unspecified_rate_preserves_default(self):
@@ -141,12 +137,8 @@ class TestLeaseWithholdingRates(unittest.TestCase):
 				meta.has_field.return_value = True
 				row = SimpleNamespace(meta=meta, withholding_tax_rate=15, db_set=Mock())
 				row.get = lambda field: getattr(row, field)
-				doc = MagicMock(
-					doctype=doctype, items=[row], from_date=start, to_date=start, due_date=start
-				)
-				doc.calculate_taxes_and_totals.side_effect = lambda: setattr(
-					row, "withholding_tax_rate", 15
-				)
+				doc = MagicMock(doctype=doctype, items=[row], from_date=start, to_date=start, due_date=start)
+				doc.calculate_taxes_and_totals.side_effect = lambda: setattr(row, "withholding_tax_rate", 15)
 				doc.insert.side_effect = lambda: setattr(row, "withholding_tax_rate", 15)
 				items = [{"item_code": "Rent", "qty": 1, "rate": 100, "withholding_tax_rate": 0}]
 				with (
