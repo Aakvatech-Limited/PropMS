@@ -160,6 +160,18 @@ def app_error_log(title, error):
 	return d
 
 
+def _apply_lease_withholding_rates(doc, items, persist=False):
+	"""Apply explicit scheduled WHT to supported transaction item fields."""
+	for source, target in zip(items, doc.items):
+		value = source.get("withholding_tax_rate")
+		if value is None or not target.meta.has_field("withholding_tax_rate"):
+			continue
+		rate = flt(value)
+		if persist and flt(target.get("withholding_tax_rate")) != rate:
+			target.db_set("withholding_tax_rate", rate, update_modified=False)
+		target.withholding_tax_rate = rate
+
+
 @frappe.whitelist()
 def makeInvoice(
 	date,
@@ -243,8 +255,12 @@ def makeInvoice(
 				invoice_item.item_tax_template = source["item_tax_template"]
 		if doc.taxes_and_charges:
 			getTax(doc)
+		_apply_lease_withholding_rates(doc, items_data)
 		doc.calculate_taxes_and_totals()
+		_apply_lease_withholding_rates(doc, items_data)
 		doc.insert()
+		# Correct insert-time default fetching while the transaction is still a draft.
+		_apply_lease_withholding_rates(doc, items_data, persist=True)
 
 		if doctype == "Sales Order" and frappe.db.get_single_value(
 			"Property Management Settings", "auto_submit_sales_order"
@@ -256,6 +272,13 @@ def makeInvoice(
 			"Property Management Settings", "auto_submit_sales_invoice"
 		):
 			doc.submit()
+
+		# Roll back rather than commit an invoice with a conflicting submit-time WHT.
+		for source, target in zip(items_data, doc.items):
+			value = source.get("withholding_tax_rate")
+			if value is not None and target.meta.has_field("withholding_tax_rate"):
+				if flt(target.get("withholding_tax_rate")) != flt(value):
+					frappe.throw(_("Withholding tax rate changed during creation of {0}").format(doc.doctype))
 
 		return doc
 	except Exception:
