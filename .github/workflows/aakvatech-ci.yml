@@ -1,0 +1,37 @@
+# Managed by Aakvatech-Limited/frappe-maintenance. Every check and workflow is defined there.
+name: Aakvatech CI
+
+on:
+  pull_request:
+  # Merged PR automation. GitHub blocks pull_request_target on public repositories since 2 Dec 2026.
+  push:
+    branches: [develop, main, master, "version-**"]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        options: [checks, compliance, modernize, backport]
+        default: checks
+      base-sha:
+        description: Checks only. Check only changes after this commit; required for commit messages.
+        type: string
+        required: false
+      pr-number:
+        description: Backport only. Merged pull request to backport, for a label added after the merge.
+        type: string
+        required: false
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  ci:
+    uses: Aakvatech-Limited/frappe-maintenance/.github/workflows/router.yml@main
+    with:
+      task: ${{ inputs.task }}
+      base-sha: ${{ inputs.base-sha }}
+      pr-number: ${{ inputs.pr-number }}
