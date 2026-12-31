@@ -81,6 +81,47 @@ class TestLeaseInvoiceRun(unittest.TestCase):
 						"Lease Invoice Schedule", "ROW", "invoice_number", "SI-1"
 					)
 
+	def test_contract_end_uses_service_start_and_allows_open_ended(self):
+		lease = SimpleNamespace(end_date="2026-12-31", skip_end_date=0)
+		row = SimpleNamespace(schedule_start_date="2027-01-01", date_to_invoice="2026-12-15")
+		self.assertTrue(invoicing._starts_after_contract_end(lease, row))
+		row.schedule_start_date = "2026-12-31"
+		row.date_to_invoice = "2027-01-01"
+		self.assertFalse(invoicing._starts_after_contract_end(lease, row))
+		row.schedule_start_date = None
+		self.assertTrue(invoicing._starts_after_contract_end(lease, row))
+		lease.skip_end_date = 1
+		self.assertFalse(invoicing._starts_after_contract_end(lease, row))
+		lease.skip_end_date = 0
+		lease.end_date = None
+		self.assertFalse(invoicing._starts_after_contract_end(lease, row))
+
+	def test_post_contract_group_is_rejected_before_invoice(self):
+		row = SimpleNamespace(
+			name="ROW",
+			invoice_number=None,
+			sales_order_number=None,
+			schedule_start_date="2027-01-01",
+			date_to_invoice="2026-12-15",
+		)
+		lease = SimpleNamespace(docstatus=0, lease_status="Expired", end_date="2026-12-31", skip_end_date=0)
+		with (
+			patch.object(invoicing, "frappe") as frappe,
+			patch.object(invoicing, "_", side_effect=lambda message: message),
+			patch.object(invoicing, "_lock_lease"),
+			patch.object(invoicing, "get_group_skip_reason", return_value=None),
+			patch.object(invoicing, "_assert_schedule_rates_current") as rates,
+			patch.object(invoicing, "makeInvoice") as make_invoice,
+		):
+			frappe.get_doc.side_effect = lambda doctype, name: lease if doctype == "Lease" else row
+			frappe.db.exists.return_value = True
+			frappe.throw.side_effect = ValueError
+			with self.assertRaisesRegex(ValueError, "starts after the contractual end"):
+				invoicing._create_schedule_group("LEASE", ["ROW"])
+			rates.assert_not_called()
+			make_invoice.assert_not_called()
+			frappe.db.set_value.assert_not_called()
+
 	def test_failed_group_does_not_stop_other_leases(self):
 		rows = [
 			SimpleNamespace(

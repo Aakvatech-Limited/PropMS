@@ -27,9 +27,9 @@ Lifecycle: Proposed → Ready → In Progress → PR Open → Done. Blocked and 
 | PM15-001 | P1 | Lease invoicing | Schedule rate follows the Lease Item valid at the period start, also for existing unbilled rows | Blocked (validation pending) | None | [#198](https://github.com/Aakvatech-Limited/PropMS/pull/198) |
 | PM15-002 | P1 | Lease invoicing | Schedule cleanup never deletes rows linked to a Sales Invoice or Sales Order | Blocked (merged; acceptance pending) | Bench acceptance | [#200](https://github.com/Aakvatech-Limited/PropMS/pull/200) |
 | PM15-003 | P1 | Lease invoicing | First partial month is planned and billed up to the month end | Ready | PM15-001 | - |
-| PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | Ready | PM15-002 | - |
-| PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | PR Open (draft; integrated acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
-| PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | PR Open (draft; integrated acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
+| PM15-004 | P1 | Lease invoicing | Unbilled rows that start after the lease end are removed and never billed | PR Open (draft; acceptance pending) | PM15-002 | [#207](https://github.com/Aakvatech-Limited/PropMS/pull/207) |
+| PM15-005 | P2 | Lease invoicing | Invoice run gets its own job timeout and finishes a full month in one run | Blocked (merged; acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
+| PM15-006 | P1 | Lease invoicing | Invoice run skips leases with the status Draft or Not Materialized | Blocked (merged; acceptance pending) | Bench acceptance | [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206) |
 | PM15-008 | P1 | Lease invoicing | Respect the configured concurrent lease limit in invoice overlap protection | Blocked (merged; acceptance pending) | Bench acceptance | [#205](https://github.com/Aakvatech-Limited/PropMS/pull/205) |
 
 Do not treat the template below as an actual task.
@@ -203,7 +203,7 @@ Copy this template for each new task:
 
 ### PM15-004 — Rows after the lease end are removed and never billed
 - Priority: P1
-- Status: Ready
+- Status: PR Open (draft; acceptance pending)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice_schedule.py`, `propms/lease_invoice.py`
 - Source / related issue or PR: axessio, production finding of 16 Dec 2026, confirmed on 28 Dec 2026. Related: PM15-002 (the shared cleanup helper) and v16 backlog item 1 on `version-16-hotfix`.
@@ -231,14 +231,15 @@ Copy this template for each new task:
   - The period start is `schedule_start_date`, or `date_to_invoice` when that is empty. A row that is invoiced after the lease end for a period before it must still be billed.
   - Do not backport `_schedule_service_period` from v16 as it is. It also rejects every lease without an end date ("requires a start and end date"). On the site above, 493 of 528 active leases have no end date.
 - Validation evidence (commands, results, tested SHA and environment): both causes reproduced on 6f41326 by running the unmodified `make_lease_invoice_schedule` and `_create_schedule_group` against an in-memory stub of Frappe, for an Active and an Expired lease. No bench test yet. Production counts are from read-only queries on 28 Dec 2026 and the cleanup record of 16 Dec 2026.
-- PR: none yet
+- PR: [#207](https://github.com/Aakvatech-Limited/PropMS/pull/207) (draft)
 - Merge / deployment evidence: none yet
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because both causes are confirmed in the v15 source and in production data.
+  - 2026-12-30: PM15-004.1 and PM15-004.2 implemented: separate nightly cleanup of fixed-end leases across statuses when the existing scheduler setting is enabled, using Lease write permission, lease and row locks, fresh service start/end checks and PM15-002's protected deletion helper; invoice group rejects post-contract service starts before invoice creation. No new schema or patch. Three isolated Python 3.13 unittest methods passed using transcribed new helper/cleanup function bodies with stubbed Frappe date and database operations (service date vs advance date, cross-status cleanup, permission failure isolation). Three repository regression methods added, existing scheduling test fixtures isolated from the new cleanup pass. Actual repository tests, current CI, locking behavior, performance and integrated invoice generation remain unverified. PM15-003 and PM15-007 deliberately deferred to a separate cohesive date-generation change; no acceptance checkboxes closed.
 
 ### PM15-005 — Invoice run finishes a full month in one run
 - Priority: P2
-- Status: PR Open (draft; integrated acceptance pending)
+- Status: Blocked (merged; acceptance pending)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice.py`
 - Source / related issue or PR: axessio, production finding of 7 Dec 2026, confirmed on 28 Dec 2026. Related: "Run length" in v16 backlog item 1 on `version-16-hotfix`.
@@ -257,7 +258,7 @@ Copy this template for each new task:
 - Implementation notes: each group is committed on its own and the lease is locked, so a run that takes longer cannot bill a row twice, even if someone starts a second run at the same time.
 - Validation evidence (commands, results, tested SHA and environment): code of 6f41326, `get_queues_timeout` in Frappe `version-15` and `rq` 1.15.1 (the version Frappe v15 pins) read on 28 Dec 2026. On the production site, the first and the last invoice of the two runs are 1,552 and 1,555 seconds apart. The run processes leases by name, and the second run started at the lease where the first one had stopped. No bench test yet.
 - PR: [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206)
-- Merge / deployment evidence: none yet
+- Merge / deployment evidence: #206 merged 2026-12-29 as `9bdc23001e35d0df8ff9020c0ffee3c9dbc86ed7`; all four repository workflows passed on PR head `eb357d419a16a7a53d806435ee07aa2250150f0f`. Deployment and Bench acceptance remain unverified.
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because the cause is confirmed in the source and in production data.
   - 2026-12-29: Explicit 7200-second timeout implemented; no change to queue, grouping, commits or logging. Full-month throughput remains to be measured on v15. Two local isolated unittest methods passed against a manually transcribed copy of the changed functions with mocked Frappe (timeout; status rejection and allowed-status/activation retry including link writes). Three repository tests committed at `58d64884b6823be64024898db23031ca6204a440` but not executed in Bench; the third covers group failure isolation. CI, real invoice creation, full packaging and runtime verification pending. No acceptance checkboxes closed.
@@ -265,7 +266,7 @@ Copy this template for each new task:
 
 ### PM15-006 — Draft leases are not billed
 - Priority: P1
-- Status: PR Open (draft; integrated acceptance pending)
+- Status: Blocked (merged; acceptance pending)
 - Type: Bug
 - Area: Lease invoicing, `propms/lease_invoice.py`
 - Source / related issue or PR: axessio, production finding of 15 Dec 2026, confirmed on 28 Dec 2026. Related: "Lease status" in the target model of v16 backlog item 1 (`docs/backlog.md` on `version-16-hotfix`, #194). v16 does not have this check yet either.
@@ -286,7 +287,7 @@ Copy this template for each new task:
 - Implementation notes: sites that bill leases and leave them in Draft must set the correct status first. Mention this in the release notes.
 - Validation evidence (commands, results, tested SHA and environment): reproduced on 6f41326 by running the unmodified `_create_schedule_group` against an in-memory stub of Frappe. Rows of a Draft and of a Not Materialized lease are invoiced, a row of a Closed lease is rejected. Production counts are from read-only queries on 28 Dec 2026. No bench test yet.
 - PR: [#206](https://github.com/Aakvatech-Limited/PropMS/pull/206)
-- Merge / deployment evidence: none yet
+- Merge / deployment evidence: #206 merged 2026-12-29 as `9bdc23001e35d0df8ff9020c0ffee3c9dbc86ed7`; all four repository workflows passed on PR head `eb357d419a16a7a53d806435ee07aa2250150f0f`. Deployment and Bench acceptance remain unverified.
 - History (date, change, reason):
   - 2026-12-28: registered as Ready, because the missing check is confirmed in the v15 source and in production data.
   - 2026-12-29: Draft and Not Materialized are rejected before rate validation or invoice creation; rows remain unlinked and can be billed when Active. Existing cancelled/Closed/Terminated guard and all other statuses preserved. Release note: sites must set the correct lease status before billing. Two local isolated unittest methods passed against a manually transcribed copy of the changed functions with mocked Frappe (timeout; status rejection and allowed-status/activation retry including link writes). Three repository tests committed at `58d64884b6823be64024898db23031ca6204a440` but not executed in Bench; the third covers group failure isolation. CI, real invoice creation, full packaging and runtime verification pending. No acceptance checkboxes closed.
