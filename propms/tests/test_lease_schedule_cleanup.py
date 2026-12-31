@@ -32,6 +32,7 @@ class TestScheduleCleanup(unittest.TestCase):
 
 	def test_unlinked_row_deleted_after_lease_lock(self):
 		with patch.object(cleanup, "frappe") as frappe, patch.object(cleanup, "_lock_lease") as lock:
+
 			def read(*args, **kwargs):
 				lock.assert_called_once_with("L1")
 				return row("r")
@@ -124,7 +125,9 @@ class TestPostContractCleanup(unittest.TestCase):
 		open_ended = SimpleNamespace(end_date=date(2026, 12, 31), skip_end_date=1)
 		candidates = [
 			SimpleNamespace(name="after", schedule_start_date="2027-01-01", date_to_invoice="2026-12-15"),
-			SimpleNamespace(name="historical", schedule_start_date="2026-12-31", date_to_invoice="2027-01-01"),
+			SimpleNamespace(
+				name="historical", schedule_start_date="2026-12-31", date_to_invoice="2027-01-01"
+			),
 			SimpleNamespace(name="fallback", schedule_start_date=None, date_to_invoice="2027-01-01"),
 		]
 		fresh_after = SimpleNamespace(**vars(candidates[0]), invoice_number=None, sales_order_number=None)
@@ -137,14 +140,22 @@ class TestPostContractCleanup(unittest.TestCase):
 		):
 			frappe.get_all.side_effect = [["ACTIVE", "EXPIRED", "OPEN"], candidates, candidates]
 			frappe.db.get_value.side_effect = [
-				contract, fresh_after, fresh_linked, contract, fresh_after, fresh_linked, open_ended
+				contract,
+				fresh_after,
+				fresh_linked,
+				contract,
+				fresh_after,
+				fresh_linked,
+				open_ended,
 			]
 			scheduling._cleanup_post_end_schedules()
 			self.assertEqual(
 				delete.call_args_list,
 				[
-					call("ACTIVE", fresh_after), call("ACTIVE", fresh_linked),
-					call("EXPIRED", fresh_after), call("EXPIRED", fresh_linked),
+					call("ACTIVE", fresh_after),
+					call("ACTIVE", fresh_linked),
+					call("EXPIRED", fresh_after),
+					call("EXPIRED", fresh_linked),
 				],
 			)
 			error.assert_not_called()
