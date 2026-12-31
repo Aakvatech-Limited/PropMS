@@ -240,7 +240,7 @@ def app_error_log(title, error):
 
 def _apply_lease_withholding_rates(doc, items, persist=False):
 	"""Apply explicit scheduled WHT to supported transaction item fields."""
-	for source, target in zip(items, doc.items):
+	for source, target in zip(items, doc.items, strict=False):
 		value = source.get("withholding_tax_rate")
 		if value is None or not target.meta.has_field("withholding_tax_rate"):
 			continue
@@ -338,7 +338,7 @@ def makeInvoice(
 			doc.submit()
 
 		# Roll back rather than commit an invoice with a conflicting submit-time WHT.
-		for source, target in zip(items_data, doc.items):
+		for source, target in zip(items_data, doc.items, strict=False):
 			value = source.get("withholding_tax_rate")
 			if value is not None and target.meta.has_field("withholding_tax_rate"):
 				if flt(target.get("withholding_tax_rate")) != flt(value):
