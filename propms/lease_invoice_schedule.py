@@ -64,7 +64,13 @@ def _cleanup_post_end_schedules():
 					current = frappe.db.get_value(
 						"Lease Invoice Schedule",
 						{"name": row.name, "parent": lease_name},
-						["name", "schedule_start_date", "date_to_invoice", "invoice_number", "sales_order_number"],
+						[
+							"name",
+							"schedule_start_date",
+							"date_to_invoice",
+							"invoice_number",
+							"sales_order_number",
+						],
 						as_dict=True,
 						for_update=True,
 					)
