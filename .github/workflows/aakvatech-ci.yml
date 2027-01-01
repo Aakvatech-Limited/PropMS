@@ -3,6 +3,9 @@ name: Aakvatech CI
 
 on:
   pull_request:
+  # Repository-local backport reconciliation
+  schedule:
+    - cron: "3-58/5 * * * *"
   # Merged PR automation. GitHub blocks pull_request_target on public repositories since 2 Dec 2026.
   push:
     branches: [develop, main, master, "version-**"]
