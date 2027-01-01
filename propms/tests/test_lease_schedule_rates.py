@@ -50,6 +50,7 @@ class TestScheduleRates(unittest.TestCase):
 		with (
 			patch.object(scheduling, "frappe") as frappe,
 			patch.object(scheduling, "_lock_lease"),
+			patch.object(scheduling, "_cleanup_post_end_schedules"),
 			patch.object(scheduling, "today", return_value="2026-12-22"),
 			patch.object(scheduling, "makeInvoiceSchedule", side_effect=self.create_row),
 			patch.object(scheduling, "app_error_log") as error,
