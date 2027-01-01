@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from frappe.utils import add_days, add_months, cint, get_datetime, getdate, now, nowdate, today
 
 from propms.auto_custom import app_error_log, getDateMonthDiff, makeInvoiceSchedule
+from propms.lease_schedule_cleanup import delete_unbilled_schedule
 
 
 class Lease(Document):
@@ -299,13 +300,14 @@ def make_lease_invoice_schedule(leasedoc):
 				"parent",
 				"lease_item",
 				"invoice_number",
+				"sales_order_number",
 				"date_to_invoice",
 			],
 			filters={"parent": lease.name, "schedule_start_date": (">", lease.end_date)},
 			parent_doctype="Lease",
 		)
 		for lease_invoice_schedule in lease_invoice_schedule_list:
-			frappe.delete_doc("Lease Invoice Schedule", lease_invoice_schedule.name)
+			delete_unbilled_schedule(lease.name, lease_invoice_schedule)
 		# Only process lease that items and is current
 		if len(lease.lease_item) >= 1 and lease.end_date >= getdate(today()):
 			# Clean up records that are no longer required, i.e. of unnecessary lease items and unnecessary dates
@@ -315,7 +317,7 @@ def make_lease_invoice_schedule(leasedoc):
 			)
 			lease_invoice_schedule_list = frappe.get_list(
 				"Lease Invoice Schedule",
-				fields=["name", "parent", "invoice_number", "date_to_invoice"],
+				fields=["name", "parent", "invoice_number", "sales_order_number", "date_to_invoice"],
 				filters={
 					"parent": lease.name,
 					"date_to_invoice": ("<", invoice_start_date),
@@ -325,7 +327,7 @@ def make_lease_invoice_schedule(leasedoc):
 			# frappe.msgprint("Records before Invoice Start Date " + str(lease_invoice_schedule_list))
 			for lease_invoice_schedule in lease_invoice_schedule_list:
 				# frappe.msgprint("Deleting Record before Invoice Start Date " + str(invoice_start_date) + str(lease_invoice_schedule.name))
-				frappe.delete_doc("Lease Invoice Schedule", lease_invoice_schedule.name)
+				delete_unbilled_schedule(lease.name, lease_invoice_schedule)
 			# Records of lease_items that no longer existing in lease.lease_item
 			lease_invoice_schedule_list = frappe.get_list(
 				"Lease Invoice Schedule",
@@ -334,6 +336,7 @@ def make_lease_invoice_schedule(leasedoc):
 					"parent",
 					"lease_item",
 					"invoice_number",
+					"sales_order_number",
 					"date_to_invoice",
 				],
 				filters={"parent": lease.name},
@@ -351,7 +354,7 @@ def make_lease_invoice_schedule(leasedoc):
 			for lease_invoice_schedule in lease_invoice_schedule_list:
 				if lease_invoice_schedule.lease_item not in lease_item_name_list:
 					# frappe.msgprint("This lease item will be removed from invoice schedule " + str(lease_invoice_schedule.lease_item))
-					frappe.delete_doc("Lease Invoice Schedule", lease_invoice_schedule.name)
+					delete_unbilled_schedule(lease.name, lease_invoice_schedule)
 			item_invoice_frequency = {
 				"Monthly": 1.00,  # .00 to make it float type
 				"Bi-Monthly": 2.00,
