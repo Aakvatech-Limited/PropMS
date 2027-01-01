@@ -559,6 +559,23 @@ def _create_schedule_group(lease_name, schedule_names):
 		frappe.db.set_value("Lease Invoice Schedule", row.name, link_field, invoice.name)
 	return invoice
 
+	last = pending[-1]
+	invoice = makeInvoice(
+		last.date_to_invoice,
+		last.paid_by,
+		json.dumps(items),
+		last.currency,
+		lease_name,
+		last.lease_item,
+		last.qty,
+		last.schedule_start_date or last.date_to_invoice,
+		doctype=last.document_type or "Sales Invoice",
+	)
+	link_field = "invoice_number" if invoice.doctype == "Sales Invoice" else "sales_order_number"
+	for row in pending:
+		frappe.db.set_value("Lease Invoice Schedule", row.name, link_field, invoice.name)
+	return invoice
+
 
 @frappe.whitelist(methods=["POST"])
 def enqueue_lease_invoice_auto_create():

@@ -89,7 +89,10 @@ class TestScheduleRates(unittest.TestCase):
 	def assert_current(self, *rows):
 		with patch.object(billing, "frappe") as frappe:
 			frappe.db.get_single_value.return_value = 1
-			frappe.throw.side_effect = ValueError
+			def throw(message):
+				raise ValueError(message)
+
+			frappe.throw.side_effect = throw
 			billing._assert_schedule_rates_current(self.lease, rows)
 
 	def test_new_period_rates_and_repeat(self):
