@@ -369,8 +369,9 @@ def makeInvoiceSchedule(
 			)
 		).insert()
 		# frappe.msgprint(str(doc.name))
-	except Exception as e:
-		app_error_log(frappe.session.user, str(e))
+	except Exception:
+		# The caller must roll back a failed schedule transaction.
+		raise
 
 
 def diff_month(d1, d2):
