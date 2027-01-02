@@ -135,6 +135,50 @@ Lease activation already supports `Property.max_active_leases`, falling back thr
 
 ---
 
+## 4. Lease invoicing: Weekly and Bi-Weekly Sales Orders / Sales Invoices
+
+- **Status:** Agreed (not started)
+- **Target branch:** `version-16-hotfix` only for now.
+- **Source:** user request and weekly base rate confirmed on 2 Jan 2027.
+- **Main code areas:** Lease Item and Lease Invoice Schedule DocTypes, `propms/property_management_solution/doctype/lease/lease.py`, `propms/lease_invoice_schedule.py`, `propms/auto_custom.py`, `propms/lease_invoice.py`.
+
+### Problem
+
+Both manual and nightly schedule generators currently map frequencies to months. The invoice service-period validation and `makeInvoice` also interpret quantity as months (a fractional quantity currently implies the last lease period). Adding Select options alone would therefore produce invalid periods or overlapping charges. Both Sales Order and Sales Invoice generation must use the same weekly period calculation.
+
+### Agreed billing rules
+
+- Add `Weekly` (every 7 days) and `Bi-Weekly` (every 14 days, not twice a calendar month) to the Lease Item frequency options. Review the hidden legacy Lease frequency field and any frequency filters for consistency.
+- For either new frequency, Lease Item Amount is a **weekly base rate**. A full weekly period has quantity 1; a full bi-weekly period has quantity 2. Existing monthly and multi-month amounts remain monthly base rates without conversion or changed calculations.
+- Anchor weekly periods on the lease commencement date (or a valid billing commencement under existing rules), not the beginning/end of a calendar month or week. Consecutive periods are inclusive, contiguous and non-overlapping; the next starts one day after the preceding end. Never apply the month-end alignment rule in item 1 to weekly frequencies.
+- For fixed-term leases, truncate only the final incomplete period at the contractual end. Its quantity is actual inclusive service days divided by 7; multiply by the weekly rate and apply ERPNext currency precision to the resulting amount. Do not round quantity to whole weeks. For open-ended leases, use the finite rolling planning horizon in item 2 without treating it as a contract end or prorating a complete period.
+- Respect existing document type, paid-by customer, currency, tax/withholding, effective rates, invoice item group, advance days, invoice start cutoff and backdated/eligibility settings. Invoice posting/due-date policy remains unchanged by this item.
+
+### Examples
+
+For a weekly base rate of 100 and a lease starting 6 Jan 2027:
+
+| Frequency | Service start | Service end | Quantity (weeks) | Amount before tax |
+|---|---|---|---:|---:|
+| Weekly | 6 Jan | 12 Jan | 1 | 100 |
+| Weekly | 13 Jan | 19 Jan | 1 | 100 |
+| Bi-Weekly | 6 Jan | 19 Jan | 2 | 200 |
+| Bi-Weekly (lease ends 26 Jan) | 20 Jan | 26 Jan | 1 | 100 |
+| Weekly (lease ends 15 Jan) | 13 Jan | 15 Jan | 3/7 | 42.86 |
+
+### Required implementation and acceptance criteria
+
+- [ ] Expose the new choices and explain the weekly amount basis in the Lease Item form. Keep existing selections and data backward compatible; no global rate conversion.
+- [ ] Use shared frequency/period logic in nightly, manual/form and bulk schedule generation, including the common `makeInvoiceSchedule` path. Store explicit service end and stable billing interval/unit alongside the existing service start and quantity so a generated row is not later reinterpreted as months or by a changed Lease Item frequency. Define backward-compatible behavior for legacy rows without the new metadata.
+- [ ] Update `_schedule_service_period`, `makeInvoice` and schedule group handling to use actual service boundaries for Sales Invoices and Sales Orders (including header and applicable line service/delivery dates and deferred revenue). Do not derive dates using `add_months` for weekly rows or take a header range from an arbitrary final item when schedules have different service periods.
+- [ ] Preserve duplicate and overlap checks, rate validation, and linked schedule rows; regeneration must not create another charge for an already billed period. Handle mid-cycle rate/frequency changes through the effective-date and reconciliation rules in item 1; never silently reinterpret a linked schedule or rewrite existing invoices/orders.
+- [ ] Test both document types, manual/bulk and nightly generation, consecutive 7/14-day periods, a lease beginning mid-month, crossing month/year/leap-day boundaries, exact and partial final periods, advances/cutoffs/backdated settings, effective rates/taxes, open-ended leases (item 2), repeated runs/linked-row retention, and mixed weekly/monthly items with the same invoice date. Assert both actual document amounts and service dates.
+- [ ] Regression-test Monthly, Bi-Monthly, Quarterly, 6 months and Annually, including legacy schedule rows. Verify standard DocType sync, safe upgrade, and the existing Lease navigation and billing reports/dashboard metrics for weekly periods. Document how a permitted user selects the frequency, enters a weekly amount, previews the schedule and generates the first Sales Order or Sales Invoice on a disposable supported Bench.
+
+**Validation:** source review only; implementation, automated regression tests, migration and integrated Sales Order/Sales Invoice acceptance remain pending. No runtime code, site settings or production records are to be changed by the backlog documentation PR.
+
+---
+
 ## Done
 
 _Nothing yet._
