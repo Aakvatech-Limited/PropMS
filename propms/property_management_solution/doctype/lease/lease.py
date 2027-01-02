@@ -281,7 +281,7 @@ def get_status_for_lease(lease, today_date=None):
 	today_date = today_date or getdate(nowdate())
 
 	start_date = getdate(lease.start_date) if lease.start_date else None
-	end_date = schedule_end if lease.end_date else None
+	end_date = getdate(lease.end_date) if lease.end_date else None
 	skip_end_date = bool(lease.skip_end_date)
 
 	if start_date and start_date > today_date:
