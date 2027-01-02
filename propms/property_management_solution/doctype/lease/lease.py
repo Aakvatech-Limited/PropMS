@@ -5,9 +5,10 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_months, cint, getdate, now, nowdate, today
+from frappe.utils import add_days, add_months, cint, get_last_day, getdate, now, nowdate, today
 
-from propms.auto_custom import app_error_log, getDateMonthDiff, makeInvoiceSchedule
+from propms.auto_custom import app_error_log, makeInvoiceSchedule
+from propms.lease_billing_period import billing_period, contractual_end
 from propms.lease_status_utils import get_overlap_blocking_statuses, is_active_lease_status
 from propms.property_status_utils import reconcile_property_status
 
@@ -30,10 +31,19 @@ class Lease(Document):
 	def on_update(self):
 		for prop in self.get_all_properties():
 			reconcile_property_status(prop)
+		self.enqueue_schedule_after_date_change()
+
+	def enqueue_schedule_after_date_change(self):
+		previous = self.get_doc_before_save()
+		if not previous or not is_active_lease_status(self.lease_status):
+			return
+		if any(str(previous.get(field) or '') != str(self.get(field) or '') for field in ('start_date', 'end_date', 'skip_end_date')):
+			frappe.enqueue(make_lease_invoice_schedule, leasedoc=self.name, enqueue_after_commit=True)
 
 	def on_update_after_submit(self):
 		for prop in self.get_all_properties():
 			reconcile_property_status(prop)
+		self.enqueue_schedule_after_date_change()
 
 	def on_cancel(self):
 		for prop in self.get_all_properties():
@@ -309,7 +319,14 @@ def getAllLease():
 def make_lease_invoice_schedule(leasedoc):
 	# frappe.msgprint("This is the parameter passed: " + str(leasedoc))
 	lease = frappe.get_doc("Lease", str(leasedoc))
+	lease.check_permission('write')
+	frappe.db.get_value('Lease', lease.name, 'name', for_update=True)
+	lease.reload()
 	try:
+		contract_end = contractual_end(lease)
+		if lease.docstatus == 2:
+			return
+		schedule_end = contract_end or get_last_day(add_months(getdate(today()), 1))
 		# Delete unnecessary records after lease end date
 		lease_invoice_schedule_list = frappe.get_list(
 			"Lease Invoice Schedule",
@@ -321,9 +338,9 @@ def make_lease_invoice_schedule(leasedoc):
 				"sales_order_number",
 				"date_to_invoice",
 			],
-			filters={"parent": lease.name, "schedule_start_date": (">", lease.end_date)},
+			filters={"parent": lease.name, "schedule_start_date": (">", contract_end)},
 			parent_doctype="Lease",
-		)
+		) if contract_end else []
 		for lease_invoice_schedule in lease_invoice_schedule_list:
 			if not (
 				lease_invoice_schedule.get("invoice_number")
@@ -343,9 +360,8 @@ def make_lease_invoice_schedule(leasedoc):
 		if (
 			lease.lease_item
 			and lease.start_date
-			and lease.end_date
-			and getdate(lease.end_date) >= getdate(lease.start_date)
-			and (allow_backdated or getdate(lease.end_date) >= getdate(today()))
+			and schedule_end >= getdate(lease.start_date)
+			and (allow_backdated or schedule_end >= getdate(today()))
 		):
 			# Clean up records that are no longer required, i.e. of unnecessary lease items and unnecessary dates
 			# Records before Invoice Start Date
@@ -403,7 +419,12 @@ def make_lease_invoice_schedule(leasedoc):
 				"Annually": 12.00,
 			}
 			idx = 1
+			use_effective = frappe.db.get_single_value('Property Management Settings', 'use_valid_from_date')
+			seen_items = set()
 			for item in lease.lease_item:
+				if item.lease_item in seen_items:
+					continue
+				seen_items.add(item.lease_item)
 				lease_invoice_schedule_list = frappe.get_all(
 					"Lease Invoice Schedule",
 					fields=[
@@ -442,66 +463,71 @@ def make_lease_invoice_schedule(leasedoc):
 					else:
 						frappe.delete_doc("Lease Invoice Schedule", sched.name)
 
-				# Retain invoiced schedules and determine the first next start date
-				if invoiced_schedules:
-					for sched in invoiced_schedules:
-						if not sched.schedule_start_date:
-							sched.schedule_start_date = sched.date_to_invoice
-						frappe.db.set_value("Lease Invoice Schedule", sched.name, "idx", idx)
-						idx += 1
-
-					last_invoiced = invoiced_schedules[-1]
-					if last_invoiced.qty != round(last_invoiced.qty, 0):
-						add_months_value = round(last_invoiced.qty, 0) + 1
+				# Keep linked schedules immutable and fill gaps from the original cycle.
+				# A linked document's service dates, not a rounded quantity, determine
+				# where an already billed partial period ends.
+				billed_periods = {}
+				for sched in invoiced_schedules:
+					period_start = getdate(sched.schedule_start_date or sched.date_to_invoice)
+					doctype = "Sales Invoice" if sched.invoice_number else "Sales Order"
+					linked = frappe.get_doc(doctype, sched.invoice_number or sched.sales_order_number)
+					matching = [line for line in linked.items if
+						line.item_code == item.lease_item and line.get("service_start_date")
+						and getdate(line.service_start_date) == period_start and line.get("service_end_date")]
+					if matching:
+						period_end = max(getdate(line.service_end_date) for line in matching)
+					elif linked.get("from_date") and linked.get("to_date") and getdate(linked.from_date) == period_start:
+						period_end = getdate(linked.to_date)
 					else:
-						add_months_value = last_invoiced.qty
-					invoice_date = getdate(
-						add_months(getdate(last_invoiced.schedule_start_date), add_months_value)
-					)
-				else:
-					invoice_date = getdate(lease.start_date)
-					# Advance to first invoice date on or after invoice_start_date
-					while (
-						invoice_start_date and end_date >= invoice_date and invoice_date < invoice_start_date
-					):
-						invoice_period_end = getdate(add_days(add_months(invoice_date, frequency_factor), -1))
-						invoice_date = getdate(add_days(invoice_period_end, 1))
+						frappe.throw(_("Cannot determine a linked billing period for schedule {0}").format(sched.name))
+					if period_end < period_start:
+						frappe.throw(_("Invalid linked billing period; review before rebuilding"))
+					if period_start in billed_periods:
+						frappe.throw(_("Duplicate linked schedule start {0}; review before rebuilding").format(period_start))
+					billed_periods[period_start] = period_end
+					idx += 1
 
-				# Generate un-invoiced schedules from first next start date up to lease end date
+				invoice_date = getdate(lease.start_date)
 				while end_date >= invoice_date:
-					invoice_period_end = getdate(add_days(add_months(invoice_date, frequency_factor), -1))
-					invoice_qty = float(frequency_factor)
-					if invoice_period_end > end_date:
-						invoice_qty = getDateMonthDiff(invoice_date, end_date, 1)
-					# Invoice Start Date applies to the actual invoice date,
-					# not just the start of the rental period.
+					if invoice_date in billed_periods:
+						invoice_date = getdate(add_days(billed_periods[invoice_date], 1))
+						continue
+					invoice_period_end, invoice_qty = billing_period(invoice_date, frequency_factor, contract_end)
+					if any(start <= invoice_period_end and end >= invoice_date for start, end in billed_periods.items()):
+						frappe.throw(_("Existing linked schedule overlaps a proposed period; review before rebuilding"))
 					date_to_invoice = getdate(add_days(
 						invoice_date, -(lease.days_to_invoice_in_advance or 0)
 					))
 					if invoice_start_date and date_to_invoice < invoice_start_date:
 						invoice_date = getdate(add_days(invoice_period_end, 1))
 						continue
+					effective_item = item
+					if use_effective:
+						candidates = [row for row in lease.lease_item if row.lease_item == item.lease_item
+							and row.valid_from and getdate(row.valid_from) <= invoice_date]
+						if candidates:
+							effective_item = max(candidates, key=lambda row: getdate(row.valid_from))
 					makeInvoiceSchedule(
 						invoice_date,
 						item.lease_item,
-						item.paid_by,
+						effective_item.paid_by,
 						item.lease_item,
 						lease.name,
 						invoice_qty,
-						item.amount,
+						effective_item.amount,
 						idx,
-						item.currency_code,
-						item.witholding_tax,
+						effective_item.currency_code,
+						effective_item.witholding_tax,
 						lease.days_to_invoice_in_advance,
-						item.invoice_item_group,
-						item.document_type,
+						effective_item.invoice_item_group,
+						effective_item.document_type,
 					)
 					idx += 1
 					invoice_date = getdate(add_days(invoice_period_end, 1))
 
-	except Exception as e:
-		frappe.msgprint(_("Exception error! Check app error log."))
-		app_error_log(frappe.session.user, str(e))
+	except Exception:
+		# Let the request/worker roll back a partial schedule rebuild.
+		raise
 
 
 

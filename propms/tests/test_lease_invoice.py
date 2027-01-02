@@ -282,3 +282,58 @@ class TestLeaseWithholdingRates(TestCase):
 		for source in ({}, {"withholding_tax_rate": None}):
 			_apply_lease_withholding_rates(SimpleNamespace(items=[row]), [source])
 			self.assertEqual(row.withholding_tax_rate, 10)
+
+
+class TestSharedBillingPeriods(TestCase):
+	def test_mid_month_period_and_finite_partial_month(self):
+		from datetime import date
+		from propms.lease_billing_period import billing_period, service_period
+
+		start = date(2026, 7, 15)
+		end, qty = billing_period(start, 1)
+		self.assertEqual((end, qty), (date(2026, 8, 14), 1.0))
+		lease = frappe._dict(name="TEST-LEASE", start_date=start, end_date=date(2026, 7, 25))
+		end, qty = billing_period(start, 1, lease.end_date)
+		self.assertEqual(end, lease.end_date)
+		self.assertAlmostEqual(qty, 11 / 31)
+		self.assertEqual(service_period(lease, start, qty), (start, end))
+
+	def test_open_ended_lease_uses_complete_period(self):
+		from datetime import date
+		from propms.lease_billing_period import billing_period, contractual_end, service_period
+
+		start = date(2026, 7, 15)
+		lease = frappe._dict(name="TEST-LEASE", start_date=start, end_date=None, skip_end_date=1)
+		self.assertIsNone(contractual_end(lease))
+		end, qty = billing_period(start, 3, contractual_end(lease))
+		self.assertEqual((end, qty), (date(2026, 10, 14), 3.0))
+		self.assertEqual(service_period(lease, start, qty), (start, end))
+
+	def test_skip_flag_does_not_override_populated_end_date(self):
+		from datetime import date
+		from propms.lease_billing_period import contractual_end
+
+		lease = frappe._dict(name="TEST-LEASE", end_date=date(2026, 7, 25), skip_end_date=1)
+		self.assertEqual(contractual_end(lease), lease.end_date)
+
+
+class TestLeaseStatusEndDate(TestCase):
+	def test_status_with_contractual_and_open_ended_dates(self):
+		from datetime import date
+
+		from propms.property_management_solution.doctype.lease.lease import get_status_for_lease
+
+		today = date(2026, 7, 15)
+		start = date(2026, 7, 1)
+		for start_date, end_date, skip, expected in (
+			(date(2026, 8, 1), date(2026, 9, 1), 0, "Upcoming"),
+			(start, date(2026, 8, 1), 0, "Active"),
+			(start, today, 0, "Active"),
+			(start, date(2026, 7, 14), 0, "Expired"),
+			(start, date(2026, 7, 14), 1, "Active"),
+			(start, None, 1, "Active"),
+			(start, None, 0, "Active"),
+		):
+			with self.subTest(start=start_date, end=end_date, skip=skip):
+				lease = frappe._dict(start_date=start_date, end_date=end_date, skip_end_date=skip)
+				self.assertEqual(get_status_for_lease(lease, today), expected)

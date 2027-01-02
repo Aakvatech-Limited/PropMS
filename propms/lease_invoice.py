@@ -7,8 +7,9 @@ import frappe.share
 from erpnext.accounts.party import get_due_date
 from erpnext.controllers.accounts_controller import get_taxes_and_charges
 from frappe import _
-from frappe.utils import add_days, add_months, cint, flt, getdate, today
+from frappe.utils import cint, flt, getdate, today
 
+from propms.lease_billing_period import service_period
 from propms.lease_status_utils import is_active_lease_status
 from propms.lease_tax import resolve_item_tax_template, validate_company_tax_template
 
@@ -177,28 +178,13 @@ def _assert_no_period_overlap(doctype, lease_name, customer, start_date, end_dat
 
 
 def _schedule_service_period(lease_doc, schedule):
-	"""Validate the service dates, independently of the invoice posting date."""
-	if not lease_doc.start_date or not lease_doc.end_date:
-		frappe.throw(_("Lease {0} requires a start and end date").format(lease_doc.name))
+	"""Validate service dates independently of the posting date."""
 	start_date = schedule.schedule_start_date or schedule.date_to_invoice
 	if not start_date or flt(schedule.qty) <= 0:
 		frappe.throw(
 			_("Schedule {0} requires a service start date and positive quantity").format(schedule.name)
 		)
-	start = getdate(start_date)
-	lease_start, lease_end = getdate(lease_doc.start_date), getdate(lease_doc.end_date)
-	end = (
-		lease_end
-		if schedule.qty != int(schedule.qty)
-		else getdate(add_days(add_months(start, schedule.qty), -1))
-	)
-	if not lease_start <= start <= end <= lease_end:
-		frappe.throw(
-			_("Schedule {0} service period {1} to {2} is outside Lease {3} period {4} to {5}").format(
-				schedule.name, start, end, lease_doc.name, lease_start, lease_end
-			)
-		)
-	return start, end
+	return service_period(lease_doc, start_date, schedule.qty)
 
 
 def _assert_schedule_rates_current(lease_doc, schedules):
@@ -263,6 +249,23 @@ def _apply_lease_withholding_rates(doc, items, persist=False):
 		target.withholding_tax_rate = rate
 
 
+def _submit_if_configured(doc):
+	if doc.docstatus != 0:
+		return
+	setting = "auto_submit_sales_order" if doc.doctype == "Sales Order" else "auto_submit_sales_invoice"
+	if frappe.db.get_single_value("Property Management Settings", setting):
+		doc.submit()
+
+
+def _assert_transaction_withholding(doc, items):
+	"""Do not accept submit-time rate changes or incompatible recovered drafts."""
+	for source, target in zip(items, doc.items, strict=False):
+		value = source.get("withholding_tax_rate")
+		if value is not None and target.meta.has_field("withholding_tax_rate"):
+			if flt(target.get("withholding_tax_rate")) != flt(value):
+				frappe.throw(_("Withholding tax rate changed during creation of {0}").format(doc.doctype))
+
+
 @frappe.whitelist()
 def makeInvoice(
 	date,
@@ -284,6 +287,7 @@ def makeInvoice(
 	try:
 		if not customer:
 			frappe.throw(_("Please select a Customer in Lease {0}").format(lease))
+		_lock_lease(lease)
 		lease_doc = frappe.get_doc("Lease", lease)
 		company = lease_doc.company
 		default_tax_template = frappe.get_value("Company", company, "default_tax_template")
@@ -291,18 +295,31 @@ def makeInvoice(
 		if lease_tax_template:
 			validate_company_tax_template("Sales Taxes and Charges Template", lease_tax_template, company)
 		invoice_tax_template = lease_tax_template or default_tax_template
-		if qty != int(qty):
-			# it means the last invoice for the lease that may have fraction of months
-			subs_end_date = frappe.get_value("Lease", lease, "end_date")
-		else:
-			# month qty is not fractional
-			subs_end_date = add_days(add_months(schedule_start_date, qty), -1)
+		# Use the same period validation for direct calls and schedule-generated transactions.
+		start, subs_end_date = service_period(lease_doc, schedule_start_date, qty)
+		schedule_start_date = start
 		items_data = frappe.parse_json(items)
-		_lock_lease(lease)
+		if not items_data:
+			frappe.throw(_("At least one billable item is required"))
+		for item in items_data:
+			# Grouped lines may have different frequencies; validate each actual service period.
+			line_start = item.get("service_start_date") or schedule_start_date
+			line_start, line_end = service_period(lease_doc, line_start, item.get("qty"))
+			if item.get("service_end_date") and getdate(item["service_end_date"]) != line_end:
+				frappe.throw(_("Invoice item service end does not match its schedule quantity"))
+			item["service_start_date"] = str(line_start)
+			item["service_end_date"] = str(line_end)
+			schedule_start_date = min(getdate(schedule_start_date), line_start)
+			subs_end_date = max(getdate(subs_end_date), line_end)
 		existing = _existing_invoice(
 			doctype, lease, str(customer), currency, schedule_start_date, subs_end_date, items_data
 		)
 		if existing:
+			# Recover drafts without duplicating invoices; never silently alter an
+			# already-issued document with a different withholding rate.
+			_assert_transaction_withholding(existing, items_data)
+			_submit_if_configured(existing)
+			_assert_transaction_withholding(existing, items_data)
 			return existing
 		_assert_no_period_overlap(
 			doctype, lease, str(customer), schedule_start_date, subs_end_date, items_data
@@ -357,23 +374,9 @@ def makeInvoice(
 		# Correct insert-time default fetching while the transaction is still a draft.
 		_apply_lease_withholding_rates(doc, items_data, persist=True)
 
-		if doctype == "Sales Order" and frappe.db.get_single_value(
-			"Property Management Settings", "auto_submit_sales_order"
-		):
-			doc.submit()
-
-		# Check if auto submit is enabled in Property Management Settings
-		if doctype == "Sales Invoice" and frappe.db.get_single_value(
-			"Property Management Settings", "auto_submit_sales_invoice"
-		):
-			doc.submit()
-
-		# Roll back rather than commit an invoice with a conflicting submit-time WHT.
-		for source, target in zip(items_data, doc.items, strict=False):
-			value = source.get("withholding_tax_rate")
-			if value is not None and target.meta.has_field("withholding_tax_rate"):
-				if flt(target.get("withholding_tax_rate")) != flt(value):
-					frappe.throw(_("Withholding tax rate changed during creation of {0}").format(doc.doctype))
+		_submit_if_configured(doc)
+		# Roll back rather than commit an invoice with conflicting submit-time WHT.
+		_assert_transaction_withholding(doc, items_data)
 
 		return doc
 	except Exception:
@@ -446,7 +449,7 @@ def leaseInvoiceAutoCreate():
 		)
 		groups.setdefault(key, []).append(row.name)
 
-	result = {"generated": [], "failed": []}
+	result = {"eligible_groups": len(groups), "generated": [], "skipped": [], "failed": []}
 	for key, names in groups.items():
 		frappe.db.savepoint("lease_invoice_group")
 		try:
@@ -454,13 +457,19 @@ def leaseInvoiceAutoCreate():
 			frappe.db.commit()
 			if invoice:
 				result["generated"].append(invoice.name)
+			else:
+				result["skipped"].append({"lease": key[0], "schedules": names, "reason": "already linked"})
 		except Exception:
 			# Undo both the document and schedule links before recording the error.
 			frappe.db.rollback(save_point="lease_invoice_group")
 			message = frappe.get_traceback()
 			frappe.log_error(title="Lease Invoice Auto Create failed", message=message)
-			result["failed"].append({"lease": key[0], "schedules": names})
+			result["failed"].append({"lease": key[0], "schedules": names, "reason": str(message).splitlines()[-1] if message else "Unknown error"})
 			frappe.db.commit()
+	frappe.logger("propms.lease_billing").info(
+		"Lease invoice run: %s eligible groups, %s invoiced/recovered, %s skipped, %s failed",
+		result["eligible_groups"], len(result["generated"]), len(result["skipped"]), len(result["failed"]),
+	)
 	return result
 
 

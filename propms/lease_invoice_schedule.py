@@ -4,6 +4,7 @@ from frappe.query_builder import DocType
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, getdate, today
 
 from propms.auto_custom import app_error_log, makeInvoiceSchedule
+from propms.lease_billing_period import billing_period, contractual_end
 from propms.lease_status_utils import get_active_lease_statuses
 
 
@@ -25,7 +26,8 @@ def make_lease_invoice_schedule():
 	allow_backdated = bool(settings.get("allow_backdated_lease_invoice_schedule", 0))
 	today_date = getdate(today())
 	next_month_end = get_last_day(add_months(today_date, 1))  # End of next month
-	invoice_start_date = getdate(settings.get("invoice_start_date", None))
+	invoice_start_date = settings.get('invoice_start_date')
+	invoice_start_date = getdate(invoice_start_date) if invoice_start_date else None
 
 	if not invoice_start_date:
 		frappe.throw(_("Please set Invoice Start Date in Property Management Settings"))
@@ -38,14 +40,19 @@ def make_lease_invoice_schedule():
 		frappe.qb.from_(Lease)
 		.select(Lease.name)
 		.where(Lease.lease_status.isin(eligible_statuses or [""]))
+		.where(Lease.docstatus < 2)
 	)
 	lease_names = [row[0] for row in query.run()]
 
 	for lease_name in lease_names:
 		try:
+			frappe.db.get_value('Lease', lease_name, 'name', for_update=True)
 			lease = frappe.get_doc("Lease", lease_name)
+			if not lease.start_date or lease.docstatus == 2 or lease.lease_status not in eligible_statuses:
+				continue
 			lease_start = getdate(lease.start_date)
-			schedule_end = getdate(lease.end_date) if lease.end_date else next_month_end
+			contract_end = contractual_end(lease)
+			schedule_end = contract_end or next_month_end
 
 			# Retain the original billing cycle; filter on actual invoice date.
 			if not lease_start:
@@ -108,8 +115,8 @@ def make_lease_invoice_schedule():
 
 				# Generate invoice schedules up to next month
 				while schedule_end >= invoice_date and invoice_date <= next_month_end:
-					# Calculate period end as last day of the month after freq months
-					invoice_period_end = get_last_day(add_months(invoice_date, freq - 1))
+					# Use the actual lease cycle, not the calendar month.
+					invoice_period_end, invoice_qty = billing_period(invoice_date, freq, contract_end)
 
 					# The cutoff and duplicate checks use the invoice date
 					# after applying invoice-in-advance days.
@@ -134,6 +141,7 @@ def make_lease_invoice_schedule():
 							)
 						if not exists:
 							item_amount = item.amount
+							item_tax = item.witholding_tax
 							if use_valid_from_date:
 								# Rate valid for the rental period, not today's rate.
 								lease_items = frappe.get_all(
@@ -143,12 +151,13 @@ def make_lease_invoice_schedule():
 										"lease_item": item.lease_item,
 										"valid_from": ("<=", invoice_date),
 									},
-									fields=["amount", "valid_from"],
+									fields=["amount", "valid_from", "witholding_tax"],
 									order_by="valid_from desc",
 									limit=1,
 								)
 								if lease_items:
 									item_amount = lease_items[0].amount
+									item_tax = lease_items[0].witholding_tax
 							makeInvoiceSchedule(
 								invoice_date,
 								item.lease_item,
@@ -159,19 +168,20 @@ def make_lease_invoice_schedule():
 								item_amount,
 								idx,
 								item.currency_code,
-								item.witholding_tax,
+								item_tax,
 								lease.days_to_invoice_in_advance,
 								item.invoice_item_group,
 								item.document_type,
 							)
-							frappe.db.commit()
 							idx += 1
 
 					# Move to first day of next period
 					invoice_date = add_days(invoice_period_end, 1)
 
+			frappe.db.commit()
 			frappe.msgprint(_("Completed invoice schedule for Lease: {0}").format(lease.name))
 
 		except Exception as e:
+			frappe.db.rollback()
 			frappe.msgprint(_("Error in {0}. Check app error log.").format(lease_name))
 			app_error_log(frappe.session.user, f"{lease_name}: {str(e)}")
