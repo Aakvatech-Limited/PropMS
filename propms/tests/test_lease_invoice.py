@@ -315,3 +315,25 @@ class TestSharedBillingPeriods(TestCase):
 
 		lease = frappe._dict(name="TEST-LEASE", end_date=date(2026, 7, 25), skip_end_date=1)
 		self.assertEqual(contractual_end(lease), lease.end_date)
+
+
+class TestLeaseStatusEndDate(TestCase):
+	def test_status_with_contractual_and_open_ended_dates(self):
+		from datetime import date
+
+		from propms.property_management_solution.doctype.lease.lease import get_status_for_lease
+
+		today = date(2026, 7, 15)
+		start = date(2026, 7, 1)
+		for start_date, end_date, skip, expected in (
+			(date(2026, 8, 1), date(2026, 9, 1), 0, "Upcoming"),
+			(start, date(2026, 8, 1), 0, "Active"),
+			(start, today, 0, "Active"),
+			(start, date(2026, 7, 14), 0, "Expired"),
+			(start, date(2026, 7, 14), 1, "Active"),
+			(start, None, 1, "Active"),
+			(start, None, 0, "Active"),
+		):
+			with self.subTest(start=start_date, end=end_date, skip=skip):
+				lease = frappe._dict(start_date=start_date, end_date=end_date, skip_end_date=skip)
+				self.assertEqual(get_status_for_lease(lease, today), expected)
